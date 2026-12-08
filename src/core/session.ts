@@ -8,7 +8,7 @@ import { Lexer, TokenKind } from './lexer';
 import { HyphenAfterFeet } from './parser';
 import { Quantity, quantity } from './quantity';
 import type { AssumedUnit } from './unitInference';
-import { AppState, SavedValue, Settings, TapeEntry } from './appState';
+import { AppState, SavedValue, Settings, TapeEntry, TapeUse } from './appState';
 import { Unit, Units } from './units';
 
 /** One unit in the "every unit at once" panel. */
@@ -233,19 +233,84 @@ export class CalculatorSession {
     const value = this._result.value;
     if (value === null) return null;
     const format = this._result.requestedFormat ?? this.formatFor(value, this._result.calculated);
+    const { input, uses } = this.resolveReferences(this._result.calculated.trim());
     const entry: TapeEntry = {
       id: crypto.randomUUID(),
-      input: this._result.calculated.trim(),
+      input,
       value,
       at: new Date().toISOString(),
       note: null,
       hyphen: this.settings.hyphenAfterFeet,
       formatId: format.id,
+      ...(uses.length > 0 ? { uses } : {}),
     };
     this.state.addToTape(entry);
     this.setAnswer(entry);
     this.setInput('');
     return entry;
+  }
+
+  /**
+   * Makes a calculation a lasting record for the tape: ans and mem only mean something now, so they're
+   * written as the values they hold (ans + 5" becomes 1.1362m + 5"), exactly, so Edit again gives the
+   * same result. Saved values keep their names (the name means something) and are listed with what
+   * they held, since they can change or be deleted later.
+   */
+  resolveReferences(text: string): { input: string; uses: TapeUse[] } {
+    const tokens = Lexer.tokenizePartial(text);
+    const uses: TapeUse[] = [];
+    const swaps: { start: number; end: number; text: string }[] = [];
+    tokens.forEach((t, i) => {
+      if (t.kind === TokenKind.Variable) {
+        const saved = this.state.savedValues.find((v) => v.name.toLowerCase() === t.text.toLowerCase());
+        if (saved && !uses.some((u) => u.name.toLowerCase() === saved.name.toLowerCase()))
+          uses.push({ name: saved.name, value: saved.value, formatId: saved.formatId });
+        return;
+      }
+      if (t.kind !== TokenKind.Identifier || (t.text !== 'ans' && t.text !== 'mem')) return;
+      const q = t.text === 'ans' ? this.answer : this.state.memory;
+      if (q === null) return;
+      const format = t.text === 'ans' ? (this.answerDisplayFormat ?? this.settings.primaryFor(q.power)) : this.formatOrPrimary(q, null);
+      let value = CalculatorSession.exactText(q, format, this.settings.precisionFor(format));
+      // Brackets only where the value could be read differently: next to x, ÷, ², % or a negative value.
+      const before = tokens[i - 1]?.kind;
+      const after = tokens[i + 1]?.kind;
+      const additive =
+        (before === undefined || before === TokenKind.Plus || before === TokenKind.Minus || before === TokenKind.LParen) &&
+        (after === undefined || after === TokenKind.End || after === TokenKind.Plus || after === TokenKind.Minus || after === TokenKind.RParen || after === TokenKind.Convert);
+      if (!additive || q.si.sign < 0) value = `(${value})`;
+      swaps.push({ start: t.start, end: t.end, text: value });
+    });
+    let input = text;
+    for (const swap of swaps.reverse()) input = input.slice(0, swap.start) + swap.text + input.slice(swap.end);
+    return { input, uses };
+  }
+
+  /**
+   * A value written so that typing it back gives exactly the same value: in `format` when that shows it
+   * exactly (1.1362m, 2'10 1/16"), otherwise as a decimal with enough places. Feet-inches are written
+   * without the hyphen, so the "hyphen means minus" setting can't change their meaning.
+   */
+  static exactText(q: Quantity, format: DisplayFormat, precision: number): string {
+    const write = (f: DisplayFormat, places: number): { text: string; exact: boolean } => {
+      const r = Formatter.format(q, f, places);
+      if (f.style === FormatStyle.FeetInches || f.style === FormatStyle.FractionalInches) return { text: r.number.replace("'-", "'"), exact: r.isExact };
+      let n = r.number;
+      if (n.includes('.')) n = n.replace(/0+$/, '').replace(/\.$/, '');
+      return { text: f.unit ? n + f.unit.symbol : n, exact: r.isExact };
+    };
+    const shown = write(format, precision);
+    if (shown.exact) return shown.text;
+    if (format.isFractional) {
+      const fine = write(format, 1024);
+      if (fine.exact) return fine.text;
+    }
+    // A decimal in the same unit: the display's own, or decimal inches for feet-inches and fractions.
+    const decimal = format.isFractional ? Formats.DecimalInches : format;
+    const places = write(decimal, 12);
+    if (places.exact || !q.exact) return places.text; // an approximate value (√, π) has no exact form anyway
+    // Never ends as a decimal (1' / 7): an exact fraction of the unit, 1 5/7" or 1/3m.
+    return Formatter.exactText(q, decimal) + (format.isFractional ? '"' : (decimal.unit?.symbol ?? ''));
   }
 
   private setAnswer(entry: TapeEntry): void {
@@ -425,12 +490,23 @@ export class CalculatorSession {
     return `(${value})`;
   }
 
+  /** What each saved value in a tape entry held then: "@TFW 20.9284 m". */
+  usesText(entry: TapeEntry): string[] {
+    return (entry.uses ?? []).map((u) => `@${u.name} ${this.formatPrimary(u.value, u.formatId)}`);
+  }
+
+  /** A tape entry's calculation for exports, with what its saved values held: 22.5m - @TFW [@TFW 20.9284 m]. */
+  private inputWithUses(entry: TapeEntry): string {
+    const uses = this.usesText(entry);
+    return uses.length === 0 ? entry.input : `${entry.input} [${uses.join(', ')}]`;
+  }
+
   /** The tape as readable lines, with units and notes ("12' x 14' = 168.00 ft²  // kitchen"). */
   tapeAsText(): string {
     return this.state.tape
       .map((e) => {
         const primary = this.formatOrPrimary(e.value, e.formatId);
-        const line = `${e.input} = ${Formatter.format(e.value, primary, this.settings.precisionFor(primary)).text}`;
+        const line = `${this.inputWithUses(e)} = ${Formatter.format(e.value, primary, this.settings.precisionFor(primary)).text}`;
         return e.note === null ? line : `${line}  // ${e.note}`;
       })
       .join('\n');
@@ -449,7 +525,7 @@ export class CalculatorSession {
       out +=
         [
           csv(localTime(e.at)),
-          csv(e.input),
+          csv(this.inputWithUses(e)),
           csv(resultText),
           value,
           csv(numeric.unit?.symbol ?? ''),

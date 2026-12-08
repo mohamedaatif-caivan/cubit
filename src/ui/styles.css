@@ -472,10 +472,13 @@ button {
   overflow-wrap: anywhere;
 }
 
-/* While typing the calculation is the big line; the result previews smaller and grows on Enter. */
+/*
+ * While typing the calculation is the big line; the result previews smaller and grows on Enter. It stays
+ * nearly full strength, since it's what the user is there for; only a stale (error) result is dimmed.
+ */
 .result.is-preview {
   transform: scale(0.5);
-  opacity: 0.6;
+  opacity: 0.92;
 }
 
 .result.is-stale {
@@ -986,6 +989,17 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* What each saved value held when the entry was made (it may have changed since). */
+.tape-uses {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .tape-time {

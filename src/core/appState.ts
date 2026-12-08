@@ -21,8 +21,16 @@ export interface SavedValue {
  * `hyphen`: how 5'-6" was read when this entry was calculated, so its highlighting stays truthful.
  * `formatId`: the format the result was shown in, so the tape keeps showing it that way.
  */
+/** A saved value a tape entry used, with what it held then (it may change or be deleted later). */
+export interface TapeUse {
+  readonly name: string;
+  readonly value: Quantity;
+  readonly formatId: string | null;
+}
+
 export interface TapeEntry {
   readonly id: string;
+  /** The calculation as entered, with ans and mem already written as the values they held. */
   readonly input: string;
   readonly value: Quantity;
   /** ISO 8601 time. */
@@ -30,6 +38,8 @@ export interface TapeEntry {
   readonly note: string | null;
   readonly hyphen: HyphenAfterFeet;
   readonly formatId: string | null;
+  /** Web only: the saved values the calculation used. Missing in desktop files and older entries. */
+  readonly uses?: readonly TapeUse[];
 }
 
 export class Settings {

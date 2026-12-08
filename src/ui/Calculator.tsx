@@ -577,6 +577,15 @@ function TapeRow({ id }: { id: string }) {
           <Highlighted text={entry.input} spans={highlightOf(entry.input, entry.hyphen)} />
         </span>
         <span class="tape-time">{time}</span>
+        {entry.uses && entry.uses.length > 0 && (
+          <span class="tape-uses" aria-label="Saved values used">
+            {entry.uses.map((u) => (
+              <span key={u.name} class="used-item">
+                <span class="used-name">@{u.name}</span> {session.formatPrimary(u.value, u.formatId)}
+              </span>
+            ))}
+          </span>
+        )}
         <span class="tape-result">{session.formatPrimary(entry.value, entry.formatId)}</span>
         {entry.note && <span class="tape-note">{entry.note}</span>}
       </button>

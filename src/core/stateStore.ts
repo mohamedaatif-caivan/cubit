@@ -1,5 +1,5 @@
 import { Rational } from './rational';
-import { AppState, LayoutMode, SavedValue, Settings, TapeEntry, ThemePreference } from './appState';
+import { AppState, LayoutMode, SavedValue, Settings, TapeEntry, TapeUse, ThemePreference } from './appState';
 import { CopyPreset, CopyRounding, DefaultCopyPreset } from './copyPreset';
 import { HyphenAfterFeet } from './parser';
 import { Quantity, quantity } from './quantity';
@@ -71,7 +71,18 @@ function readTapeEntry(v: unknown): TapeEntry {
     note: strOrNull(v.note),
     hyphen: oneOf(v.hyphen, Object.values(HyphenAfterFeet), HyphenAfterFeet.FeetAndInches),
     formatId: strOrNull(v.formatId),
+    ...(Array.isArray(v.uses) ? { uses: v.uses.flatMap(readTapeUse) } : {}),
   };
+}
+
+/** One saved value a tape entry used; an unreadable one is dropped rather than losing the entry. */
+function readTapeUse(v: unknown): TapeUse[] {
+  if (!isObject(v) || typeof v.name !== 'string') return [];
+  try {
+    return [{ name: v.name, value: readQuantity(v.value), formatId: strOrNull(v.formatId) }];
+  } catch {
+    return [];
+  }
 }
 
 function readSaved(v: unknown): SavedValue {
@@ -99,7 +110,11 @@ export const StateStore = {
           deviceKeyboard: s.deviceKeyboard,
         },
         savedValues: state.savedValues.map((v) => ({ ...v, value: writeQuantity(v.value) })),
-        tape: state.tape.map((e) => ({ ...e, value: writeQuantity(e.value) })),
+        tape: state.tape.map((e) => ({
+          ...e,
+          value: writeQuantity(e.value),
+          ...(e.uses ? { uses: e.uses.map((u) => ({ ...u, value: writeQuantity(u.value) })) } : {}),
+        })),
         memory: state.memory ? writeQuantity(state.memory) : null,
       },
       null,

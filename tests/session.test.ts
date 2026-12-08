@@ -156,9 +156,23 @@ describe('calculator session', () => {
   });
 
   it('tape values that used names insert as numbers', () => {
-    const s = withTape(`10'`, 'ans + 1m');
+    // Web: ans is written into the tape as its value when entered (tapeRecord.test.ts), so a saved value
+    // is the name that still makes an entry depend on something that can change.
+    const s = withTape(`10'`);
+    s.setInput(`10'`);
+    s.save('ten');
+    s.setInput('@ten + 1m');
+    s.commit();
     const text = CalculatorSession.tapeInsertText(s.state.tape[1]);
     expect(text).toBe('(4048.000000000000mm)');
+    s.setInput(text);
+    expect(s.display!.value).toEqual(s.state.tape[1].value);
+  });
+
+  it('a tape entry that used ans inserts as its own calculation, which no longer depends on ans', () => {
+    const s = withTape(`10'`, 'ans + 1m');
+    const text = CalculatorSession.tapeInsertText(s.state.tape[1]);
+    expect(text).toBe(`(10'0" + 1m)`);
     s.setInput(text);
     expect(s.display!.value).toEqual(s.state.tape[1].value);
   });

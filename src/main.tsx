@@ -23,15 +23,15 @@ if (import.meta.env.DEV) setTimeout(() => {
   const theme = q.get('theme');
   if (theme === 'dark' || theme === 'light') store.settings.theme = theme === 'dark' ? 'Dark' : 'Light';
   if (q.get('layout') === 'compact') store.settings.layout = 'Compact';
-  for (const line of (q.get('tape') ?? '').split('|').filter(Boolean)) {
-    store.setInput(line);
-    store.commit();
-  }
   for (const line of (q.get('save') ?? '').split('|').filter(Boolean)) {
     store.setInput(line);
     store.saveToSlot();
   }
   if (q.get('save')) store.setInput('');
+  for (const line of (q.get('tape') ?? '').split('|').filter(Boolean)) {
+    store.setInput(line);
+    store.commit();
+  }
   if (q.get('input')) store.setInput(q.get('input')!);
   store.settingsChanged();
   if (q.get('settings')) store.openSettings(true);
