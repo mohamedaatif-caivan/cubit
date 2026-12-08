@@ -1,6 +1,6 @@
 import { Component, type ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { Display, Keypad, SavedChips, SidePanel, Tiles, downloadFile, openCopyOptions, openSave } from './Calculator';
+import { Display, Keypad, SavedChips, SidePanel, Tiles, downloadFile, openCopyOptions } from './Calculator';
 import { activeInput, isTouch } from './ExpressionInput';
 import { Help } from './Help';
 import { CloseIcon, CompactIcon, ExpandIcon, ExportIcon, HelpIcon, SettingsIcon, TapeIcon } from './icons';
@@ -50,7 +50,7 @@ function handleKeys(e: KeyboardEvent): void {
       // Selected text copies normally; otherwise Ctrl+C copies the result.
       if (activeInput()?.hasSelection() || (document.getSelection()?.toString().length ?? 0) > 0) return;
       store.copyCurrent();
-    } else if (key === 's') openSave();
+    } else if (key === 's') store.saveToSlot();
     else if (key === 'm') store.toggleLayout();
     else if (key === 'u') store.toggleAuto();
     else if (key === 'l') activeInput()?.selectAll();
@@ -202,6 +202,7 @@ function FullView({ onHelp }: { onHelp: (anchor: Anchor) => void }) {
       <main class={`full-main ${docked ? 'docked' : ''}`}>
         <div class="calc">
           <Display />
+          <SavedChips />
           <Tiles />
           {s.settings.showKeypad && <Keypad />}
         </div>
@@ -232,8 +233,8 @@ function CompactView({ onHelp }: { onHelp: (anchor: Anchor) => void }) {
       <Header compact narrow onHelp={onHelp} />
       <main class="compact-main">
         <Display compact />
+        <SavedChips compact />
         <Tiles compact />
-        <SavedChips />
       </main>
     </div>
   );
@@ -322,6 +323,11 @@ function Notices() {
         {s.toastNotice && (
           <div class="notice" key={s.toastNotice.id}>
             <span>{s.toastNotice.text}</span>
+            {s.toastNotice.action && (
+              <button class="link" onClick={s.toastNotice.action.run}>
+                {s.toastNotice.action.label}
+              </button>
+            )}
           </div>
         )}
       </div>

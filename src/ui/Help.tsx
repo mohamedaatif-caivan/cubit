@@ -11,7 +11,7 @@ const typing: [string, string][] = [
   ['16 yd3 + 10%', 'Add waste or a discount'],
   ['… to mm', 'Show in a unit: to m2, to ft-in, to yd3'],
   ["sqrt(9'^2 + 12'^2)", 'Diagonal. Also ², ³ and π'],
-  ['@wall  ans  mem', 'A saved value, the last answer, memory'],
+  ['@  ans  mem', 'A saved value (type @ to pick), the last answer, memory'],
 ];
 
 const keyboard: [string[][], string][] = [
@@ -21,7 +21,7 @@ const keyboard: [string[][], string][] = [
   [[['Ctrl', 'C']], 'Copy the result'],
   [[['Ctrl', 'Shift', 'C']], 'Copy options'],
   [[['Ctrl', 'U']], 'Answer in the first unit typed, or fixed'],
-  [[['Ctrl', 'S']], 'Save as a named value'],
+  [[['Ctrl', 'S']], 'Save the result as @A, @B…'],
   [[['Alt', '1…9'], ['Ctrl', '1…9']], 'Insert a saved value'],
   [[['Ctrl', 'Z'], ['Ctrl', 'Y']], 'Undo or redo typing, or bring back a deletion'],
   [[['Ctrl', 'L']], 'Select the calculation'],

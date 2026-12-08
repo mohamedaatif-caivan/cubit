@@ -6,7 +6,7 @@ import type { Quantity } from '../core/quantity';
 import { CalculatorSession, type TileModel } from '../core/session';
 import { CopyOptions } from './CopyOptions';
 import { ExpressionInput, activeInput } from './ExpressionInput';
-import { BackspaceIcon, ChevronIcon, CopyIcon, ExportIcon, MoreIcon, TrashIcon } from './icons';
+import { BackspaceIcon, ChevronIcon, CloseIcon, CopyIcon, ExportIcon, MoreIcon, SaveIcon, TrashIcon } from './icons';
 import { Anchor, Menu, MenuItem, Popover, anchorOf, useLongPress } from './Popover';
 import { store, useStore } from './store';
 
@@ -71,7 +71,7 @@ export function openCopyOptions(): void {
   if (el && copyOptionsOpener) copyOptionsOpener({ el });
 }
 
-// ---------------- Save as ----------------
+// ---------------- Save ----------------
 
 /** Asks for a name and saves `value` (or the current result). */
 export function SaveAs(props: { anchor: Anchor; onClose: () => void; value?: Quantity; source?: string; formatId?: string | null }) {
@@ -83,12 +83,12 @@ export function SaveAs(props: { anchor: Anchor; onClose: () => void; value?: Qua
     if (!problem) props.onClose();
   };
   return (
-    <Popover anchor={props.anchor} onClose={props.onClose} class="small-form" label="Save as">
-      <h2 class="pop-title">Save as</h2>
+    <Popover anchor={props.anchor} onClose={props.onClose} class="small-form" label="Save with a name">
+      <h2 class="pop-title">Save with a name</h2>
       <input
         type="text"
         value={name}
-        placeholder="Name, e.g. wall"
+        placeholder="wall"
         aria-label="Name"
         autoComplete="off"
         spellcheck={false}
@@ -111,15 +111,69 @@ export function SaveAs(props: { anchor: Anchor; onClose: () => void; value?: Qua
   );
 }
 
-let saveOpener: (() => void) | null = null;
+/** Renames a saved value; it keeps its place in the list. */
+function RenameForm({ anchor, name, onClose }: { anchor: Anchor; name: string; onClose: () => void }) {
+  const [text, setText] = useState(name);
+  const [error, setError] = useState<string | null>(null);
+  const apply = (): void => {
+    if (text.trim().replace(/^@+/, '') === name) return onClose();
+    const problem = store.renameSaved(name, text);
+    setError(problem);
+    if (!problem) onClose();
+  };
+  return (
+    <Popover anchor={anchor} onClose={onClose} class="small-form" label={`Rename @${name}`}>
+      <h2 class="pop-title">Rename @{name}</h2>
+      <input
+        type="text"
+        value={text}
+        aria-label="New name"
+        autoComplete="off"
+        spellcheck={false}
+        data-select-all
+        onInput={(e) => {
+          setText((e.currentTarget as HTMLInputElement).value);
+          setError(null);
+        }}
+        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), apply())}
+      />
+      {error && <p class="error-text">{error}</p>}
+      <div class="form-actions">
+        <button class="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button class="btn accent" onClick={apply}>
+          Rename
+        </button>
+      </div>
+    </Popover>
+  );
+}
 
-/** Ctrl+S: the Saved tab's name box when the side panel shows, otherwise a small form under Copy. */
-export function openSave(): void {
-  if (showSavedTab()) {
-    setTimeout(() => document.querySelector<HTMLInputElement>('[data-save-name]')?.focus(), 0);
-    return;
-  }
-  saveOpener?.();
+/** Save (one click, into the next free slot) with an arrow for naming it and for memory. */
+export function SaveButton({ compact = false }: { compact?: boolean }) {
+  const s = useStore();
+  const [menu, setMenu] = useState<Anchor | null>(null);
+  const [named, setNamed] = useState<Anchor | null>(null);
+  const items: MenuItem[] = [
+    { label: 'Save with a name…', action: () => setNamed(menu ?? { x: 16, y: 56 }) },
+    { label: 'Add to memory (M+)', action: () => s.memoryAdd(1) },
+    { label: 'Subtract from memory (M−)', action: () => s.memoryAdd(-1) },
+  ];
+  if (s.state.memory) items.push({ label: 'Clear memory', action: () => s.memoryClear() });
+  return (
+    <div class="split" data-save-anchor>
+      <button class="btn split-main" title="Save the result as @A, @B… (Ctrl+S)" aria-label="Save" onClick={() => s.saveToSlot()}>
+        <SaveIcon />
+        {!compact && <span class="split-label">Save</span>}
+      </button>
+      <button class="btn split-more" aria-label="More ways to save" title="Save with a name, or memory" onClick={(e) => setMenu(anchorOf(e))}>
+        <ChevronIcon />
+      </button>
+      {menu && <Menu anchor={menu} items={items} onClose={() => setMenu(null)} />}
+      {named && <SaveAs anchor={named} onClose={() => setNamed(null)} />}
+    </div>
+  );
 }
 
 // ---------------- Display ----------------
@@ -167,26 +221,30 @@ export function Display({ compact = false }: { compact?: boolean }) {
   const s = useStore();
   const session = s.session;
   const display = session.display;
-  const [saveAt, setSaveAt] = useState<Anchor | null>(null);
-  useEffect(() => {
-    const open = (): void => {
-      const el = document.querySelector('[data-copy-anchor]');
-      if (el) setSaveAt({ el });
-    };
-    saveOpener = open;
-    return () => {
-      if (saveOpener === open) saveOpener = null;
-    };
-  }, []);
   const typing = session.isTyping;
   const errorCaption = s.errorCaption;
   const placeholder = session.answer === null ? (compact || isNarrow() ? ShortPlaceholder : LongPlaceholder) : '';
   const resultState = session.isStale ? 'is-stale' : typing && !compact ? 'is-preview' : 'is-final';
+  // Which saved values (and ans, mem) the calculation used, and what they held.
+  const used = typing ? session.valuesUsed() : session.echo ? session.valuesUsed(session.answerInput, false) : [];
 
   return (
     <section class={`display ${compact ? 'compact' : ''}`} aria-label="Calculator">
       <div class="input-row">
         <ExpressionInput class={compact ? 'small' : 'big'} label="Calculation" placeholder={placeholder} />
+        <button
+          class={`icon-btn expr-clear ${session.input.length > 0 ? '' : 'hidden'}`}
+          aria-label="Clear the calculation (Esc)"
+          title="Clear (Esc)"
+          tabIndex={session.input.length > 0 ? 0 : -1}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            store.clear();
+            focusInput();
+          }}
+        >
+          <CloseIcon />
+        </button>
         {!compact && !typing && session.echo && (
           <div class="echo" aria-hidden="true">
             <span class="echo-text">
@@ -195,21 +253,31 @@ export function Display({ compact = false }: { compact?: boolean }) {
           </div>
         )}
       </div>
+      {(used.length > 0 || !compact) && (
+        // The full layout keeps this line's room even when empty, so the keypad doesn't jump.
+        <div class="used" aria-label={used.length > 0 ? 'Values used' : undefined}>
+          {used.map((u) => (
+            <span key={u.label} class="used-item">
+              <span class="used-name">{u.label}</span> {u.value}
+            </span>
+          ))}
+        </div>
+      )}
       <div class="result-row">
         <div class={`result ${resultState}`}>{display && <FitResult text={display.screenText} approx={display.isApprox} />}</div>
         {compact && <CopyButton />}
+        {compact && <SaveButton compact />}
       </div>
       {(!compact || errorCaption) && (
         <div class="caption-row">
           <div class="caption">
             {errorCaption ? <span class="error-text">{errorCaption}</span> : display && <span>{display.caption}</span>}
-            {!compact && s.state.memory && <span class="memory">M {s.memoryText}</span>}
           </div>
           {!compact && <AutoChip />}
           {!compact && <CopyButton />}
+          {!compact && <SaveButton />}
         </div>
       )}
-      {saveAt && <SaveAs anchor={saveAt} onClose={() => setSaveAt(null)} />}
     </section>
   );
 }
@@ -316,46 +384,44 @@ export function Tiles({ compact = false }: { compact?: boolean }) {
 
 type Key = { label: preact.ComponentChild; insert?: string; action?: string; kind?: string; title?: string; menu?: MenuItem[] };
 
+/**
+ * Laid out like a construction calculator: units on the left (imperial, then metric), digits in the
+ * middle, operators down the right with = at the bottom right, and Clear at the top left.
+ */
 const keys: Key[] = [
-  { label: 'ans', insert: 'ans', kind: 'fn', title: 'Last answer' },
-  { label: 'to', insert: ' to ', kind: 'op word', title: 'Show in a unit, e.g. … to mm' },
-  { label: 'MR', action: 'mr', kind: 'fn', title: 'Recall memory · right-click or hold to clear', menu: [{ label: 'Clear memory (MC)', action: () => store.memoryClear() }] },
-  { label: 'M+', action: 'm+', kind: 'fn', title: 'Add to memory · right-click or hold to subtract', menu: [{ label: 'Subtract from memory (M−)', action: () => store.memoryAdd(-1) }] },
-  { label: <>ft <span class="mark">'</span></>, insert: "'", kind: 'unit', title: 'Feet' },
-  { label: <>in <span class="mark">"</span></>, insert: '"', kind: 'unit', title: 'Inches' },
-
-  { label: 'C', action: 'clear', kind: 'clear', title: 'Clear (Esc)' },
+  { label: 'AC', action: 'clear', kind: 'clear', title: 'Clear (Esc)' },
+  { label: <BackspaceIcon />, action: 'back', kind: 'fn', title: 'Backspace' },
   { label: '(', insert: '(', kind: 'fn' },
   { label: ')', insert: ')', kind: 'fn' },
-  { label: <BackspaceIcon />, action: 'back', kind: 'fn', title: 'Backspace' },
-  { label: 'm', insert: 'm', kind: 'unit' },
-  { label: 'mm', insert: 'mm', kind: 'unit' },
+  { label: '%', insert: '%', kind: 'op word', title: 'Percent, e.g. + 10%' },
+  { label: '÷', insert: ' / ', kind: 'op' },
 
+  { label: <>ft <span class="mark">'</span></>, insert: "'", kind: 'unit', title: 'Feet' },
+  { label: 'm', insert: 'm', kind: 'unit', title: 'Metres' },
   { label: '7', insert: '7' },
   { label: '8', insert: '8' },
   { label: '9', insert: '9' },
-  { label: '÷', insert: ' / ', kind: 'op' },
-  { label: 'cm', insert: 'cm', kind: 'unit' },
-  { label: 'yd', insert: 'yd', kind: 'unit' },
+  { label: '×', insert: ' x ', kind: 'op' },
 
+  { label: <>in <span class="mark">"</span></>, insert: '"', kind: 'unit', title: 'Inches' },
+  { label: 'cm', insert: 'cm', kind: 'unit', title: 'Centimetres' },
   { label: '4', insert: '4' },
   { label: '5', insert: '5' },
   { label: '6', insert: '6' },
-  { label: '×', insert: ' x ', kind: 'op' },
-  { label: <span class="stack"><b>6 ½</b><small>space</small></span>, insert: ' ', kind: 'unit', title: 'Space between inches and a fraction: 6 1/2' },
-  { label: <span class="stack"><b>⁄</b><small>fraction</small></span>, insert: '/', kind: 'unit', title: 'Fraction bar: 3/16' },
+  { label: '−', insert: ' - ', kind: 'op' },
 
+  { label: <span class="stack"><b>⁄</b><small>fraction</small></span>, insert: '/', kind: 'unit', title: 'Fraction bar, e.g. 3/32' },
+  { label: 'mm', insert: 'mm', kind: 'unit', title: 'Millimetres' },
   { label: '1', insert: '1' },
   { label: '2', insert: '2' },
   { label: '3', insert: '3' },
-  { label: '−', insert: ' - ', kind: 'op' },
-  { label: <>x<sup>2</sup></>, insert: '²', kind: 'unit', title: 'Square' },
-  { label: '√', insert: 'sqrt(', kind: 'unit', title: 'Square root' },
+  { label: '+', insert: ' + ', kind: 'op' },
 
+  { label: 'yd', insert: 'yd', kind: 'unit', title: 'Yards' },
+  { label: <>x<sup>2</sup></>, insert: '²', kind: 'unit', title: 'Square' },
   { label: '0', insert: '0' },
   { label: '.', insert: '.' },
-  { label: '%', insert: '%', kind: 'op word' },
-  { label: '+', insert: ' + ', kind: 'op' },
+  { label: '√', insert: 'sqrt(', kind: 'unit', title: 'Square root' },
   { label: '=', action: 'enter', kind: 'equals', title: 'Add to tape (Enter)' },
 ];
 
@@ -374,28 +440,28 @@ function runKey(key: Key): void {
     case 'enter':
       store.commit();
       break;
-    case 'mr':
-      if (store.state.memory === null) store.toast('Memory is empty');
-      else insert('mem');
-      break;
-    case 'm+':
-      store.memoryAdd(1);
-      break;
   }
   focusInput();
 }
 
+/** Keeps the caret in the calculation box: keypad buttons never take focus. */
+const keepFocus = {
+  onMouseDown: (e: MouseEvent) => e.preventDefault(),
+};
+
 function KeyButton({ k }: { k: Key }) {
+  const s = useStore();
   const [menu, setMenu] = useState<Anchor | null>(null);
   const press = useLongPress(k.menu ? setMenu : null);
+  // C clears what's being typed; with nothing typed, AC clears the answer too.
+  const label = k.action === 'clear' ? (s.session.input.length > 0 ? 'C' : 'AC') : k.label;
   return (
     <>
       <button
         class={`key ${k.kind ?? 'digit'}`}
         title={k.title}
-        aria-label={typeof k.label === 'string' ? undefined : k.title}
-        // Keep the caret in the calculation box: the keypad never takes focus.
-        onMouseDown={(e) => e.preventDefault()}
+        aria-label={typeof label === 'string' ? undefined : k.title}
+        {...keepFocus}
         {...press.handlers}
         onPointerDown={(e) => {
           if (e.pointerType === 'touch') e.preventDefault();
@@ -406,19 +472,58 @@ function KeyButton({ k }: { k: Key }) {
           runKey(k);
         }}
       >
-        {k.label}
+        {label}
       </button>
       {menu && k.menu && <Menu anchor={menu} items={k.menu} onClose={() => setMenu(null)} />}
     </>
   );
 }
 
+const fractions: [string, string][] = [
+  ['⅛', '1/8'],
+  ['¼', '1/4'],
+  ['⅜', '3/8'],
+  ['½', '1/2'],
+  ['⅝', '5/8'],
+  ['¾', '3/4'],
+  ['⅞', '7/8'],
+];
+
+const sixteenths: MenuItem[] = [1, 3, 5, 7, 9, 11, 13, 15].map((n) => ({
+  label: `${n}/16`,
+  action: () => activeInput()?.insertFraction(`${n}/16`),
+}));
+
+/** One tap adds a fraction to the number being typed: 6 then ½ gives 6 1/2. */
+function FractionStrip() {
+  const [menu, setMenu] = useState<Anchor | null>(null);
+  const tap = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') e.preventDefault();
+  };
+  return (
+    <div class="fractions" role="group" aria-label="Fractions">
+      {fractions.map(([glyph, text]) => (
+        <button key={text} class="key frac" title={`Add ${text}`} aria-label={text} {...keepFocus} onPointerDown={tap} onClick={() => activeInput()?.insertFraction(text)}>
+          {glyph}
+        </button>
+      ))}
+      <button class="key frac more" title="Sixteenths" aria-label="Sixteenths" {...keepFocus} onPointerDown={tap} onClick={(e) => setMenu(anchorOf(e))}>
+        /16
+      </button>
+      {menu && <Menu anchor={menu} items={sixteenths} onClose={() => setMenu(null)} />}
+    </div>
+  );
+}
+
 export function Keypad() {
   return (
-    <div class="keypad" role="group" aria-label="Keypad">
-      {keys.map((k, i) => (
-        <KeyButton key={i} k={k} />
-      ))}
+    <div class="keypad-wrap">
+      <FractionStrip />
+      <div class="keypad" role="group" aria-label="Keypad">
+        {keys.map((k, i) => (
+          <KeyButton key={i} k={k} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -443,7 +548,8 @@ function TapeRow({ id }: { id: string }) {
     { label: 'Edit again', action: editAgain },
     { label: 'Copy result', action: () => void s.copy(session.copyFormat(entry.value, entry.formatId)) },
     { label: 'Insert result', action: insertValue },
-    { label: 'Save as value…', action: () => setForm({ kind: 'save', anchor: menuAnchor() }) },
+    { label: 'Save', action: () => s.saveToSlot(entry.value, entry.input, entry.formatId) },
+    { label: 'Save with a name…', action: () => setForm({ kind: 'save', anchor: menuAnchor() }) },
     { label: 'Note…', action: () => setForm({ kind: 'note', anchor: menuAnchor() }) },
     { label: 'Delete', action: () => s.deleteTape(entry.id), danger: true },
   ];
@@ -579,8 +685,8 @@ function TapePanel() {
         <button class="btn" title="Save the tape as a CSV file for Excel" onClick={exportCsv}>
           <ExportIcon /> Export
         </button>
-        <button class="btn icon-only" aria-label="Clear the tape" title="Clear the tape" disabled={tape.length === 0} onClick={(e) => setConfirm(anchorOf(e))}>
-          <TrashIcon />
+        <button class="btn" title="Clear the tape" disabled={tape.length === 0} onClick={(e) => setConfirm(anchorOf(e))}>
+          <TrashIcon /> Clear
         </button>
       </div>
       {confirm && (
@@ -612,14 +718,17 @@ function SavedRow({ name, index }: { name: string; index: number }) {
   const s = useStore();
   const saved = s.state.savedValues.find((v) => v.name === name)!;
   const [menu, setMenu] = useState<Anchor | null>(null);
+  const [rename, setRename] = useState<Anchor | null>(null);
   const press = useLongPress(setMenu);
+  const rowRef = useRef<HTMLLIElement>(null);
   const items: MenuItem[] = [
     { label: 'Insert', action: () => insert('@' + saved.name) },
     { label: 'Copy value', action: () => void s.copy(s.session.copyFormat(saved.value, saved.formatId)) },
+    { label: 'Rename…', action: () => setRename({ el: rowRef.current! }) },
     { label: 'Delete', action: () => s.deleteSaved(saved.name), danger: true },
   ];
   return (
-    <li class="saved-row" {...press.handlers}>
+    <li class="saved-row" ref={rowRef} {...press.handlers}>
       <button
         class="saved-main"
         title="Click to insert. Right-click for more."
@@ -634,82 +743,128 @@ function SavedRow({ name, index }: { name: string; index: number }) {
         <span class="saved-value">{s.session.formatPrimary(saved.value, saved.formatId)}</span>
         <span class="saved-source">{saved.source}</span>
       </button>
+      <button class="icon-btn row-more row-delete" aria-label={`Delete @${saved.name}`} title="Delete" onClick={() => s.deleteSaved(saved.name)}>
+        <TrashIcon />
+      </button>
       <button class="icon-btn row-more" aria-label={`More actions for @${saved.name}`} title="More" onClick={(e) => setMenu(anchorOf(e))}>
         <MoreIcon />
       </button>
       {menu && <Menu anchor={menu} items={items} onClose={() => setMenu(null)} />}
+      {rename && <RenameForm anchor={rename} name={saved.name} onClose={() => setRename(null)} />}
     </li>
   );
 }
 
 function SavedPanel() {
   const s = useStore();
-  const [name, setName] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const save = (): void => {
-    const problem = s.save(name);
-    setError(problem);
-    if (!problem) {
-      setName('');
-      focusInput();
-    }
-  };
+  const list = s.state.savedValues;
   return (
     <>
-      <div class="save-box">
-        <input
-          type="text"
-          data-save-name
-          value={name}
-          placeholder="Name, e.g. wall"
-          aria-label="Name for the current result"
-          autoComplete="off"
-          spellcheck={false}
-          onInput={(e) => {
-            setName((e.currentTarget as HTMLInputElement).value);
-            setError(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              save();
-            } else if (e.key === 'Escape') {
-              e.preventDefault();
-              focusInput(); // back to the calculation, as after Ctrl+S on the desktop
-            }
-          }}
-        />
-        <button class="btn" title="Save the current result (Ctrl+S)" onClick={save}>
-          Save result
-        </button>
-      </div>
-      {error && <p class="error-text pad">{error}</p>}
-      {s.state.savedValues.length === 0 ? (
+      {list.length === 0 ? (
         <div class="empty-state">
           <p class="empty-title">No saved values</p>
-          <p class="muted">Save a result with a name, then use it in any calculation as @name.</p>
+          <p class="muted">Press Save (Ctrl+S) to keep a result as @A, @B… Click one to use it in a calculation.</p>
         </div>
       ) : (
         <ul class="saved">
-          {s.state.savedValues.map((v, i) => (
+          {list.map((v, i) => (
             <SavedRow key={v.name} name={v.name} index={i} />
           ))}
         </ul>
       )}
+      <div class="side-actions">
+        <button class="btn" title="Delete every saved value (Ctrl+Z brings them back)" disabled={list.length === 0} onClick={() => s.clearSaved()}>
+          <TrashIcon /> Clear all
+        </button>
+      </div>
     </>
   );
 }
 
-/** Saved values as chips (compact layout). */
-export function SavedChips() {
+function SavedChip({ name, index }: { name: string; index: number }) {
   const s = useStore();
-  if (s.state.savedValues.length === 0) return null;
+  const saved = s.state.savedValues.find((v) => v.name === name)!;
+  const [menu, setMenu] = useState<Anchor | null>(null);
+  const press = useLongPress(setMenu);
+  const ref = useRef<HTMLSpanElement>(null);
+  const value = s.session.formatPrimary(saved.value, saved.formatId);
+  const items: MenuItem[] = [
+    { label: 'Insert', action: () => insert('@' + saved.name) },
+    { label: 'Copy value', action: () => void s.copy(s.session.copyFormat(saved.value, saved.formatId)) },
+    { label: 'Rename…', action: () => s.requestRename(saved.name) },
+    { label: 'Delete', action: () => s.deleteSaved(saved.name), danger: true },
+    { label: 'Delete all saved values', action: () => s.clearSaved(), danger: true },
+  ];
+  // A chip just saved scrolls into view, so the Rename form has something to point at.
+  useEffect(() => {
+    if (s.renaming === name) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [s.renaming === name]);
   return (
-    <div class="saved-chips">
-      {s.state.savedValues.map((v) => (
-        <button key={v.name} class="chip" title={s.session.formatPrimary(v.value, v.formatId)} onMouseDown={(e) => e.preventDefault()} onClick={() => insert('@' + v.name)}>
-          @{v.name}
-        </button>
+    <span ref={ref} class="chip saved-chip" {...press.handlers}>
+      <button
+        class="chip-main"
+        title={`${saved.source} · click to insert${index < 9 ? ` (Alt+${index + 1})` : ''} · right-click for more`}
+        aria-label={`@${saved.name}, ${value}`}
+        {...keepFocus}
+        onClick={() => {
+          if (press.consumed()) return;
+          insert('@' + saved.name);
+        }}
+      >
+        <span class="chip-name">@{saved.name}</span>
+        <span class="chip-value">{value}</span>
+      </button>
+      <button class="chip-x" aria-label={`Delete @${saved.name}`} title={`Delete @${saved.name}`} {...keepFocus} onClick={() => s.deleteSaved(saved.name)}>
+        <CloseIcon />
+      </button>
+      {menu && <Menu anchor={menu} items={items} onClose={() => setMenu(null)} />}
+      {s.renaming === name && ref.current && <RenameForm anchor={{ el: ref.current }} name={name} onClose={() => s.requestRename(null)} />}
+    </span>
+  );
+}
+
+function MemoryChip() {
+  const s = useStore();
+  const [menu, setMenu] = useState<Anchor | null>(null);
+  const press = useLongPress(setMenu);
+  const items: MenuItem[] = [
+    { label: 'Insert', action: () => insert('mem') },
+    { label: 'Add result (M+)', action: () => s.memoryAdd(1) },
+    { label: 'Subtract result (M−)', action: () => s.memoryAdd(-1) },
+    { label: 'Clear memory', action: () => s.memoryClear(), danger: true },
+  ];
+  return (
+    <span class="chip saved-chip memory-chip" {...press.handlers}>
+      <button
+        class="chip-main"
+        title="Memory · click to insert · right-click for more"
+        aria-label={`Memory, ${s.memoryText}`}
+        {...keepFocus}
+        onClick={() => {
+          if (press.consumed()) return;
+          insert('mem');
+        }}
+      >
+        <span class="chip-name">M</span>
+        <span class="chip-value">{s.memoryText}</span>
+      </button>
+      <button class="chip-x" aria-label="Clear memory" title="Clear memory" {...keepFocus} onClick={() => s.memoryClear()}>
+        <CloseIcon />
+      </button>
+      {menu && <Menu anchor={menu} items={items} onClose={() => setMenu(null)} />}
+    </span>
+  );
+}
+
+/** Saved values (and memory) as a row of chips under the display, in both layouts. */
+export function SavedChips({ compact = false }: { compact?: boolean }) {
+  const s = useStore();
+  if (s.state.savedValues.length === 0 && !s.state.memory) return null;
+  return (
+    <div class={`saved-chips ${compact ? 'wrap' : ''}`} role="group" aria-label="Saved values">
+      {s.state.memory && <MemoryChip />}
+      {s.state.savedValues.map((v, i) => (
+        <SavedChip key={v.name} name={v.name} index={i} />
       ))}
     </div>
   );
@@ -736,12 +891,4 @@ export function SidePanel() {
       </div>
     </div>
   );
-}
-
-/** Switches the side panel to Saved values (Ctrl+S while it's visible). */
-export function showSavedTab(): boolean {
-  const panel = document.querySelector<HTMLElement>('.side-panel');
-  if (!panel || panel.offsetParent === null) return false;
-  store.setSideTab('saved');
-  return true;
 }

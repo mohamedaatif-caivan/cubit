@@ -9,6 +9,14 @@ export interface InputApi {
   focus(): void;
   selectAll(): void;
   hasSelection(): boolean;
+  /** Adds a fraction to the number at the caret: 6 → 6 1/2, 6" or 5'6 → 6 1/2" or 5'6 1/2", nothing → 1/2. */
+  insertFraction(fraction: string): void;
+}
+
+/** The "@na" being typed before the caret, for the saved-value picker. */
+function atQuery(text: string, caret: number): { start: number; query: string } | null {
+  const m = /@([A-Za-z0-9_]*)$/.exec(text.slice(0, caret));
+  return m ? { start: m.index, query: m[1] } : null;
 }
 
 let active: InputApi | null = null;
@@ -71,6 +79,9 @@ export function ExpressionInput({ class: className, placeholder, label }: Props)
   const ghostRef = useRef<HTMLSpanElement>(null);
   const [ghost, setGhost] = useState<string | null>(null);
   const [ghostWidth, setGhostWidth] = useState(0);
+  const [pick, setPick] = useState<{ start: number; query: string; index: number } | null>(null);
+  /** The text when the picker was last closed by choosing or Esc: it stays closed until the text changes. */
+  const pickClosedFor = useRef<string | null>(null);
   const history = useRef({ steps: [{ text: '', caret: 0 }], index: 0, lastTyped: 0 });
   const shown = useRef('');
   /** An input method (phone keyboard suggestions, IME) is composing a word: don't rewrite the text under it. */
@@ -94,6 +105,15 @@ export function ExpressionInput({ class: className, placeholder, label }: Props)
       }
     }
     h.lastTyped = typing ? now : 0;
+  };
+
+  /** Opens, filters or closes the saved-value picker for the "@…" at the caret. */
+  const syncPicker = (): void => {
+    const input = inputRef.current;
+    const focused = !!input && input.ownerDocument.activeElement === input;
+    const open = !!input && focused && input.selectionStart === input.selectionEnd && input.value !== pickClosedFor.current;
+    const q = open ? atQuery(input.value, caret()) : null;
+    setPick((old) => (q ? { ...q, index: old && old.start === q.start && old.query === q.query ? old.index : 0 } : null));
   };
 
   const syncMirror = (): void => {
@@ -147,6 +167,7 @@ export function ExpressionInput({ class: className, placeholder, label }: Props)
     shown.current = current;
     store.setInput(current);
     queueMicrotask(syncHints);
+    queueMicrotask(syncPicker);
   };
 
   const stepHistory = (direction: number): void => {
@@ -196,6 +217,27 @@ export function ExpressionInput({ class: className, placeholder, label }: Props)
       input.focus();
       input.select();
     },
+    insertFraction(fraction: string) {
+      const input = el();
+      const previous = input.value;
+      const start = input.selectionStart ?? previous.length;
+      const end = input.selectionEnd ?? previous.length;
+      const before = previous.slice(0, start);
+      if (start === end && /\d"$/.test(before)) {
+        // 6" → 6 1/2": the fraction belongs before the inch mark.
+        input.setRangeText(' ' + fraction, start - 1, start - 1, 'end');
+        const at = start + fraction.length + 1;
+        input.setSelectionRange(at, at);
+      } else if (/\d$/.test(before)) {
+        // 5'6 → 5'6 1/2": inches after feet need their mark to calculate, so it comes with the fraction.
+        const inchesAfterFeet = /'[\s-]*\d+$/.test(before) && !previous.slice(end).startsWith('"');
+        input.setRangeText(' ' + fraction + (inchesAfterFeet ? '"' : ''), start, end, 'end');
+      } else {
+        input.setRangeText(fraction, start, end, 'end');
+      }
+      edited(previous, input.value, false);
+      api.focus();
+    },
     hasSelection() {
       const input = inputRef.current;
       return !!input && document.activeElement === input && (input.selectionStart ?? 0) !== (input.selectionEnd ?? 0);
@@ -226,6 +268,7 @@ export function ExpressionInput({ class: className, placeholder, label }: Props)
       record(session.input, session.input.length, false);
       setGhost(null);
       queueMicrotask(syncHints);
+      queueMicrotask(syncPicker);
     }
     requestAnimationFrame(syncMirror);
   });
@@ -244,15 +287,54 @@ export function ExpressionInput({ class: className, placeholder, label }: Props)
 
   useEffect(() => {
     const onSelection = (): void => {
-      if (document.activeElement === inputRef.current) setTimeout(syncHints, 0);
+      if (document.activeElement === inputRef.current) {
+        setTimeout(syncHints, 0);
+        setTimeout(syncPicker, 0);
+      }
       syncMirror();
     };
     document.addEventListener('selectionchange', onSelection);
     return () => document.removeEventListener('selectionchange', onSelection);
   }, []);
 
+  const matches = pick ? s.state.savedValues.filter((v) => v.name.toLowerCase().startsWith(pick.query.toLowerCase())) : [];
+  // A name typed in full needs no list (and Enter then commits, Esc clears).
+  const picking = pick !== null && matches.length > 0 && !(matches.length === 1 && matches[0].name.toLowerCase() === pick.query.toLowerCase());
+
+  /** Replaces the "@na" before the caret with the chosen name. */
+  const choose = (name: string): void => {
+    if (!pick) return;
+    const input = el();
+    const previous = input.value;
+    input.setRangeText('@' + name, pick.start, caret(), 'end');
+    pickClosedFor.current = input.value;
+    setPick(null);
+    edited(previous, input.value, false);
+    api.focus();
+  };
+
   const onKeyDown = (e: KeyboardEvent): void => {
     const ctrl = e.ctrlKey || e.metaKey;
+    if (picking && !ctrl && !e.altKey && !e.isComposing) {
+      const index = pick!.index < matches.length ? pick!.index : 0;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        setPick({ ...pick!, index: (index + step + matches.length) % matches.length });
+        e.preventDefault();
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && matches[index].name.toLowerCase() !== pick!.query.toLowerCase())) {
+        choose(matches[index].name);
+        e.preventDefault();
+        return;
+      }
+      if (e.key === 'Escape') {
+        pickClosedFor.current = el().value;
+        setPick(null);
+        e.preventDefault();
+        return;
+      }
+    }
     if (ctrl && !e.altKey) {
       const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey && store.undoNotice && el().value === '') {
@@ -363,12 +445,37 @@ export function ExpressionInput({ class: className, placeholder, label }: Props)
         onPaste={onPaste}
         onScroll={syncMirror}
         onFocus={() => (active = apiRef.current)}
+        onBlur={() => setPick(null)}
+        role="combobox"
+        aria-expanded={picking}
+        aria-controls={picking ? 'at-picker' : undefined}
+        aria-activedescendant={picking ? `at-pick-${pick!.index < matches.length ? pick!.index : 0}` : undefined}
         onCompositionStart={() => (composing.current = true)}
         onCompositionEnd={() => {
           composing.current = false;
           setTimeout(syncHints, 0);
         }}
       />
+      {picking && (
+        <ul class="at-picker" id="at-picker" role="listbox" aria-label="Saved values">
+          {matches.slice(0, 8).map((v, i) => (
+            <li
+              key={v.name}
+              id={`at-pick-${i}`}
+              role="option"
+              aria-selected={i === (pick!.index < matches.length ? pick!.index : 0)}
+              class={i === (pick!.index < matches.length ? pick!.index : 0) ? 'on' : ''}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                choose(v.name);
+              }}
+            >
+              <span class="at-name">@{v.name}</span>
+              <span class="at-value">{session.formatPrimary(v.value, v.formatId)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

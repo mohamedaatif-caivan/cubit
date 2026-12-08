@@ -21,8 +21,8 @@ Once loaded it works offline.
 - **Numbers without a unit** take the unit of the sum: `1m + 1` shows a faint m that's written in when you type the next operator. Mixed units are never guessed.
 - **Area, volume, waste, conversions:** `12' x 14'`, `16 yd3 + 10%`, `… to mm`, `sqrt(9'^2 + 12'^2)`.
 - **Copy that pastes cleanly** into Excel and CAD, with copy options for format and rounding (nearest, up, down, any step).
-- **Tape** with notes, CSV export and undo; **saved values** (`@wall`) and memory (`MR`, `M+`, `mem`); `ans` is the last answer.
-- **Phones:** a keypad with ' and " keys, and no pop-up keyboard (turn on **Settings → Device keyboard** to type with yours). Press and hold for the right-click menus.
+- **Tape** with notes, CSV export and undo; **Save** (Ctrl+S) keeps the result as `@A`, `@B`… (rename it from the toast or its chip, delete it with the chip's ×; type `@` to pick one; the values a calculation used show under it); memory (`M+` under Save's arrow, `mem`); `ans` is the last answer.
+- **Phones:** a keypad laid out like a construction calculator (units left, operators right, a fraction strip: `6` then `½` gives `6 1/2`), and no pop-up keyboard (turn on **Settings → Device keyboard** to type with yours). Press and hold for the right-click menus.
 - **Compact layout** (Ctrl+M): the calculation, the result and every unit as a row of chips.
 
 Data stays in your browser. **Settings → Your data** downloads a backup and imports one, including `state.json` from the desktop app (`%AppData%\Cubit`).
@@ -39,6 +39,7 @@ The tests are a port of the desktop suite (see the desktop repo's `docs/ACCURACY
 | `property.test.ts` | Thousands of random mixed-unit inputs against an independent integer oracle in nanometres |
 | `units.test.ts` | Each unit factor against its published value and against the other units |
 | `session.test.ts` | Screen behaviour: stale results, assumed units, copy, tape, saved values, memory, undo |
+| `slots.test.ts` | Web only: one-click Save into `@A`, `@B`… slots and renaming |
 | `architecture.test.ts` | `src/core` never uses `Math.`, `parseFloat` or float literals, and imports nothing outside itself |
 | `highlight.test.ts`, `customRounding.test.ts`, `rational.test.ts`, `workspace.test.ts` | Operator colouring, custom copy steps, exact arithmetic, saved data |
 

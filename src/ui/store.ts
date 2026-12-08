@@ -11,6 +11,7 @@ const StateKey = 'cubit.state';
 const ErrorLogKey = 'cubit.errors';
 const ErrorDelayMs = 500;
 const ToastMs = 1600;
+const ActionToastMs = 5000;
 const UndoMs = 6000;
 
 function readStorage(key: string): string | null {
@@ -56,6 +57,8 @@ export interface Notice {
   readonly kind: 'toast' | 'undo';
   readonly text: string;
   readonly id: number;
+  /** An optional button next to the text, e.g. Rename after a quick save. */
+  readonly action?: { readonly label: string; readonly run: () => void };
 }
 
 /**
@@ -232,13 +235,13 @@ export class Store {
   // ---------------- Notices ----------------
 
   /** A short message. It shows next to an Undo offer rather than replacing it. */
-  toast(text: string): void {
+  toast(text: string, action?: Notice['action']): void {
     window.clearTimeout(this.toastTimer);
-    this.toastNotice = { kind: 'toast', text: text.length > 60 ? text.slice(0, 57) + '…' : text, id: ++this.noticeId };
+    this.toastNotice = { kind: 'toast', text: text.length > 60 ? text.slice(0, 57) + '…' : text, id: ++this.noticeId, action };
     this.toastTimer = window.setTimeout(() => {
       this.toastNotice = null;
       this.changed();
-    }, ToastMs);
+    }, action ? ActionToastMs : ToastMs);
     this.changed();
   }
 
@@ -403,6 +406,49 @@ export class Store {
     this.requestSave();
     this.toast(`Saved as @${name.trim().replace(/^@+/, '')}`);
     return null;
+  }
+
+  /** Save button / Ctrl+S: keeps the result (or `value`) in the next free slot and offers Rename. */
+  saveToSlot(value: Quantity | null = null, source: string | null = null, formatId: string | null = null): string | null {
+    const result = this.session.saveToSlot(value, source, formatId);
+    if ('problem' in result) {
+      this.toast(result.problem);
+      return null;
+    }
+    this.updateError();
+    this.requestSave();
+    const name = result.name;
+    this.toast(`Saved as @${name}`, { label: 'Rename', run: () => this.requestRename(name) });
+    return name;
+  }
+
+  /** Null on success, otherwise the reason. */
+  renameSaved(from: string, to: string): string | null {
+    const problem = this.session.renameSaved(from, to);
+    if (problem) return problem;
+    this.updateError();
+    this.requestSave();
+    this.changed();
+    return null;
+  }
+
+  /** The saved value whose rename form is open (shown by its chip, or the Saved values list). */
+  renaming: string | null = null;
+
+  requestRename(name: string | null): void {
+    if (name !== null) {
+      window.clearTimeout(this.toastTimer);
+      this.toastNotice = null;
+    }
+    this.renaming = name;
+    this.changed();
+  }
+
+  clearSaved(): void {
+    if (!this.session.clearSaved()) return;
+    this.updateError();
+    this.requestSave();
+    this.undoable(this.session.lastUndo!.description);
   }
 
   deleteSaved(name: string): void {

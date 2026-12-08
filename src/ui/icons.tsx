@@ -108,3 +108,8 @@ export const CheckIcon = () => (
     <path d="M4 10.5l4 4 8-9" />
   </Icon>
 );
+export const SaveIcon = () => (
+  <Icon>
+    <path d="M6 3.5h8a1 1 0 0 1 1 1V17l-5-3.2L5 17V4.5a1 1 0 0 1 1-1z" />
+  </Icon>
+);

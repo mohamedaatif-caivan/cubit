@@ -27,6 +27,11 @@ if (import.meta.env.DEV) setTimeout(() => {
     store.setInput(line);
     store.commit();
   }
+  for (const line of (q.get('save') ?? '').split('|').filter(Boolean)) {
+    store.setInput(line);
+    store.saveToSlot();
+  }
+  if (q.get('save')) store.setInput('');
   if (q.get('input')) store.setInput(q.get('input')!);
   store.settingsChanged();
   if (q.get('settings')) store.openSettings(true);

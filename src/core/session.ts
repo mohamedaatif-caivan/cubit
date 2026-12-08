@@ -478,6 +478,85 @@ export class CalculatorSession {
     return null;
   }
 
+  /**
+   * The saved values, memory and last answer `text` (the input by default) refers to, each once in order
+   * of first use, with what it holds now: "@A 12'-4"", so it's plain which value was used. Unknown names
+   * are left out (the calculation's error already names them). `ans` is left out for an input already
+   * entered (the echo above an answer), since ans is now that answer.
+   */
+  valuesUsed(text: string = this._input, includeAns = true): { label: string; value: string }[] {
+    const out: { label: string; value: string }[] = [];
+    const seen = new Set<string>();
+    for (const token of Lexer.tokenizePartial(text)) {
+      let entry: { label: string; value: string } | null = null;
+      if (token.kind === TokenKind.Variable) {
+        const saved = this.state.savedValues.find((v) => v.name.toLowerCase() === token.text.toLowerCase());
+        if (saved) entry = { label: '@' + saved.name, value: this.formatPrimary(saved.value, saved.formatId) };
+      } else if (token.kind === TokenKind.Identifier && token.text === 'ans' && includeAns && this.answer !== null) {
+        entry = { label: 'ans', value: this.formatPrimary(this.answer, this.answerDisplayFormat?.id ?? null) };
+      } else if (token.kind === TokenKind.Identifier && token.text === 'mem' && this.state.memory !== null) {
+        entry = { label: 'mem', value: this.formatPrimary(this.state.memory) };
+      }
+      if (entry && !seen.has(entry.label.toLowerCase())) {
+        seen.add(entry.label.toLowerCase());
+        out.push(entry);
+      }
+    }
+    return out;
+  }
+
+  /** The next free slot name: A, B, C… (skipping reserved names such as x), then A2, B2… */
+  nextSlotName(): string {
+    const taken = new Set(this.state.savedValues.map((v) => v.name.toLowerCase()));
+    for (let round = 1; ; round++) {
+      for (let c = 65; c <= 90; c++) {
+        const name = String.fromCharCode(c) + (round === 1 ? '' : String(round));
+        if (!taken.has(name.toLowerCase()) && AppState.validateName(name) === null) return name;
+      }
+    }
+  }
+
+  /**
+   * Saves into the next free slot without asking for a name (the Save button). Returns the slot's name,
+   * or a short reason it couldn't be saved.
+   */
+  saveToSlot(value: Quantity | null = null, source: string | null = null, formatId: string | null = null): { name: string } | { problem: string } {
+    const name = this.nextSlotName();
+    const problem = this.save(name, value, source, formatId);
+    return problem ? { problem } : { name };
+  }
+
+  /** Deletes every saved value; Undo brings them all back. */
+  clearSaved(): boolean {
+    const list = this.state.savedValues;
+    if (list.length === 0) return false;
+    const all = [...list];
+    list.length = 0;
+    this.lastUndo = {
+      description: `Deleted ${all.length} saved value${all.length === 1 ? '' : 's'}`,
+      restore: () => {
+        const taken = new Set(list.map((v) => v.name.toLowerCase()));
+        list.unshift(...all.filter((v) => !taken.has(v.name.toLowerCase())));
+      },
+    };
+    this.refresh();
+    return true;
+  }
+
+  /** Renames a saved value in place (its position, and so its Alt+number, stays). Null on success. */
+  renameSaved(from: string, to: string): string | null {
+    to = to.trim().replace(/^@+/, '');
+    const list = this.state.savedValues;
+    const index = list.findIndex((v) => v.name.toLowerCase() === from.toLowerCase());
+    if (index < 0) return `No saved value @${from}`;
+    const problem = AppState.validateName(to);
+    if (problem) return problem;
+    if (list.some((v, i) => i !== index && v.name.toLowerCase() === to.toLowerCase())) return `@${to} is already taken. Try another name.`;
+    list[index] = { ...list[index], name: to };
+    this.refresh();
+    return null;
+  }
+
   deleteSaved(name: string): boolean {
     const list = this.state.savedValues;
     const index = list.findIndex((v) => v.name.toLowerCase() === name.toLowerCase());

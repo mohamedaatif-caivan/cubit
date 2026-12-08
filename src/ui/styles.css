@@ -239,10 +239,96 @@ button {
 
 .input-row {
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .expr {
   position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Clears the calculation; its room is kept while hidden so the text doesn't shift on the first key. */
+.expr-clear {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  color: var(--muted);
+}
+
+.expr-clear.hidden {
+  visibility: hidden;
+}
+
+/* "@" in the calculation lists the saved values. */
+.at-picker {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  min-width: 220px;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+
+.at-picker li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 15px;
+}
+
+.at-picker li.on,
+.at-picker li:hover {
+  background: var(--accent-soft);
+}
+
+.at-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Under the calculation: which saved values it used, and what they held. */
+.used {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 16px;
+  min-height: 20px;
+  margin: -2px 34px 2px 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.used-item {
+  font-family: var(--num);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.used-name {
+  color: var(--accent);
+  font-family: var(--font);
+  font-weight: 600;
+}
+
+.at-value {
+  font-family: var(--num);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .expr-mirror,
@@ -626,6 +712,40 @@ button {
 
 /* ---------------- Keypad ---------------- */
 
+.keypad-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 690px;
+}
+
+.fractions {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.key.frac {
+  height: 38px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 19px;
+}
+
+.key.frac.more {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.key.frac:hover {
+  background: var(--surface-3);
+}
+
 .keypad {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -648,6 +768,7 @@ button {
   border-radius: 10px;
   background: var(--surface);
   font: 500 20px/1 var(--font);
+  color: var(--ink);
   min-width: 0;
   padding: 0;
   transition: background 80ms;
@@ -682,10 +803,22 @@ button {
 }
 
 .key.fn,
-.key.unit,
-.key.clear {
+.key.unit {
   background: var(--surface-2);
   font-size: 16px;
+}
+
+/* Clear stands out, as on a desk calculator. */
+.key.clear {
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+  color: var(--danger);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.key.clear:hover {
+  background: color-mix(in srgb, var(--danger) 22%, var(--surface));
 }
 
 .key.unit {
@@ -694,13 +827,11 @@ button {
 
 .key.op:hover,
 .key.fn:hover,
-.key.unit:hover,
-.key.clear:hover {
+.key.unit:hover {
   background: var(--surface-3);
 }
 
 .key.equals {
-  grid-column: span 2;
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
@@ -885,11 +1016,24 @@ button {
 .tape-row:hover .row-more,
 .saved-row:hover .row-more,
 .row-more:hover {
+  opacity: 1;
+}
+
+.row-more:hover {
   background: var(--line);
 }
 
 .row-more:focus-visible {
   opacity: 1;
+}
+
+/* Saved values: Delete sits beside More, so one click removes a value. */
+.row-delete {
+  right: 42px;
+}
+
+.saved-row:hover .shortcut {
+  visibility: hidden;
 }
 
 @media (hover: none) {
@@ -1487,19 +1631,102 @@ kbd.shortcut {
 
 .saved-chips {
   display: flex;
-  flex-wrap: wrap;
   gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-bottom: 2px;
 }
 
-.saved-chips .chip {
-  color: var(--accent);
+@media (hover: none) {
+  .saved-chips {
+    scrollbar-width: none;
+  }
+}
+
+.saved-chips.wrap {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+.saved-chip {
+  display: inline-flex;
+  align-items: stretch;
   flex: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.saved-chip:hover {
+  border-color: var(--muted);
+}
+
+.chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+/* Delete on hover: its room is kept so the row doesn't shift. */
+.chip-x {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  padding: 0 6px 0 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  opacity: 0;
+}
+
+.chip-x .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.saved-chip:hover .chip-x,
+.chip-x:focus-visible {
+  opacity: 1;
+}
+
+.chip-x:hover {
+  color: var(--danger);
+}
+
+@media (hover: none) {
+  .chip-x {
+    opacity: 0.6;
+  }
+}
+
+.chip-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.chip-value {
+  font-family: var(--num);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.memory-chip .chip-name {
+  color: var(--muted);
 }
 
 
 /* ---------------- Phones and short windows ---------------- */
 
 @media (max-width: 640px) {
+  /* Copy and Save keep their icons, so the caption keeps its room. */
+  .caption-row .split-label {
+    display: none;
+  }
+
   .bar {
     height: 48px;
   }
@@ -1558,6 +1785,19 @@ kbd.shortcut {
 
   .tile-main {
     padding: 6px 30px 7px 10px;
+  }
+
+  .keypad-wrap {
+    max-height: none;
+    gap: 5px;
+  }
+
+  .fractions {
+    gap: 5px;
+  }
+
+  .key.frac {
+    height: 34px;
   }
 
   .keypad {
@@ -1708,9 +1948,19 @@ kbd.shortcut {
     gap: 8px;
   }
 
-  .keypad {
+  .keypad,
+  .keypad-wrap,
+  .fractions {
     gap: 4px;
+  }
+
+  .keypad {
     grid-auto-rows: minmax(28px, 1fr);
+  }
+
+  .key.frac {
+    height: 30px;
+    font-size: 17px;
   }
 
   .key,
@@ -1725,7 +1975,7 @@ kbd.shortcut {
 
 /* With a mouse, a window too short for any keypad hides it (phones always keep theirs). */
 @media (pointer: fine) and (max-height: 459px) {
-  .keypad {
+  .keypad-wrap {
     display: none;
   }
 }
