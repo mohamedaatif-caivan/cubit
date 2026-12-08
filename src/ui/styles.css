@@ -241,7 +241,7 @@ button {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 14px; /* room between the end of the text (where the caret goes) and the clear button */
 }
 
 .expr {
@@ -250,12 +250,33 @@ button {
   min-width: 0;
 }
 
-/* Clears the calculation; its room is kept while hidden so the text doesn't shift on the first key. */
+/*
+ * Clears the calculation, then the answer (like C/AC), right where the eyes are on a desktop. Its room is
+ * kept while hidden so the text doesn't shift on the first key.
+ */
 .expr-clear {
   flex: none;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--muted);
+}
+
+.expr-clear .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.expr-clear:hover {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: var(--danger);
+}
+
+.expr.small + .expr-clear {
   width: 30px;
   height: 30px;
-  color: var(--muted);
 }
 
 .expr-clear.hidden {
@@ -306,7 +327,7 @@ button {
   justify-content: flex-end;
   gap: 2px 16px;
   min-height: 20px;
-  margin: -2px 34px 2px 0;
+  margin: -2px 52px 2px 0;
   color: var(--muted);
   font-size: 14px;
   line-height: 20px;
@@ -403,10 +424,10 @@ button {
   direction: rtl;
   text-align: left;
   position: absolute;
-  right: 14px;
+  right: 60px; /* clear of the clear button */
   top: 50%;
   transform: translateY(-50%);
-  max-width: calc(100% - 20px);
+  max-width: calc(100% - 68px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

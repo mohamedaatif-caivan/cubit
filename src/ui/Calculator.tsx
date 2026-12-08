@@ -224,6 +224,8 @@ export function Display({ compact = false }: { compact?: boolean }) {
   const typing = session.isTyping;
   const errorCaption = s.errorCaption;
   const placeholder = session.answer === null ? (compact || isNarrow() ? ShortPlaceholder : LongPlaceholder) : '';
+  // The clear button beside the calculation works like C/AC: the calculation first, then the answer.
+  const clearable = session.input.length > 0 || session.answer !== null;
   const resultState = session.isStale ? 'is-stale' : typing && !compact ? 'is-preview' : 'is-final';
   // Which saved values (and ans, mem) the calculation used, and what they held.
   const used = typing ? session.valuesUsed() : session.echo ? session.valuesUsed(session.answerInput, false) : [];
@@ -233,13 +235,16 @@ export function Display({ compact = false }: { compact?: boolean }) {
       <div class="input-row">
         <ExpressionInput class={compact ? 'small' : 'big'} label="Calculation" placeholder={placeholder} />
         <button
-          class={`icon-btn expr-clear ${session.input.length > 0 ? '' : 'hidden'}`}
-          aria-label="Clear the calculation (Esc)"
+          class={`icon-btn expr-clear ${clearable ? '' : 'hidden'}`}
+          aria-label={session.input.length > 0 ? 'Clear the calculation (Esc)' : 'Clear the answer (Esc)'}
           title="Clear (Esc)"
-          tabIndex={session.input.length > 0 ? 0 : -1}
+          tabIndex={clearable ? 0 : -1}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
+            // A click can miss the end of the text, so clearing a calculation can be taken back.
+            const cleared = session.input;
             store.clear();
+            if (cleared.trim().length > 0) store.toast('Cleared', { label: 'Undo', run: () => store.setInput(cleared) });
             focusInput();
           }}
         >
