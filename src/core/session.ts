@@ -79,9 +79,11 @@ export class CalculatorSession {
   answerHyphen: HyphenAfterFeet = HyphenAfterFeet.FeetAndInches;
   lastUndo: UndoRecord | null = null;
 
+  /**
+   * Web: the screen opens clean. The desktop app shows the newest tape entry as the answer again; here it
+   * stays on the tape, one click away, and the page doesn't open on an old result.
+   */
   constructor(readonly state: AppState) {
-    const last = state.tape[state.tape.length - 1];
-    if (last) this.setAnswer(last);
     this.refresh();
   }
 

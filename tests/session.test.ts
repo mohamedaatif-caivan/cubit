@@ -205,11 +205,14 @@ describe('calculator session', () => {
     expect(withTape(`1'`, `2'`, `3'`).history).toEqual([`3'`, `2'`, `1'`]);
   });
 
-  it('answer survives a restart', () => {
+  it('a reopened calculator starts clean, with the tape kept', () => {
+    // Web: the desktop app shows the last answer again after a restart; the web page opens empty.
     const state = withTape(`7'`).state;
     const reopened = new CalculatorSession(state);
-    expect(reopened.echo).toBe(`7' =`);
-    expect(reopened.display!.text).toBe(`7'-0"`);
+    expect(reopened.echo).toBe('');
+    expect(reopened.display).toBeNull();
+    expect(reopened.answer).toBeNull();
+    expect(reopened.state.tape).toHaveLength(1);
   });
 
   // ---------------- Answer unit ----------------
