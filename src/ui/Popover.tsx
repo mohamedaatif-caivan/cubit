@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { activeInput, isTouch } from './ExpressionInput';
+import { layerOpened } from './overlays';
 import { store } from './store';
 
 /** Where a popover opens: under an element, or at a point (a context menu). */
@@ -20,6 +21,8 @@ interface Props {
   label?: string;
   /** Prefer opening to the left of the anchor's right edge (menus near the right side). */
   align?: 'start' | 'end';
+  /** The panel is for typing (a name, a note): on a phone it opens at the top, clear of the keyboard. */
+  typing?: boolean;
 }
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? (hi < lo ? lo : hi) : v);
@@ -32,9 +35,10 @@ const focusables = (panel: HTMLElement): HTMLElement[] =>
 /**
  * A floating panel next to its anchor. Esc or a click outside closes it, Tab stays inside it, and when it
  * closes the calculation box gets the keyboard back. On a phone-width screen it becomes a sheet at the
- * bottom, where thumbs can reach it.
+ * bottom, where thumbs can reach it, or at the top when it's for typing, since the phone's keyboard
+ * covers the bottom.
  */
-export function Popover({ anchor, onClose, children, class: className, label, align = 'end' }: Props) {
+export function Popover({ anchor, onClose, children, class: className, label, align = 'end', typing = false }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const close = useRef(onClose);
@@ -77,6 +81,7 @@ export function Popover({ anchor, onClose, children, class: className, label, al
   useEffect(() => {
     const panel = ref.current!;
     openStack.push(panel);
+    const closed = layerOpened(() => close.current());
     const onKey = (e: KeyboardEvent): void => {
       if (openStack[openStack.length - 1] !== panel) return;
       if (e.key === 'Escape') {
@@ -86,7 +91,10 @@ export function Popover({ anchor, onClose, children, class: className, label, al
       } else if (e.key === 'Tab') {
         // Keep Tab inside the panel while it's open.
         const items = focusables(panel);
-        if (items.length === 0) return;
+        if (items.length === 0) {
+          e.preventDefault(); // nothing to move to (Help): the keyboard stays with the panel
+          return;
+        }
         const first = items[0];
         const last = items[items.length - 1];
         if (e.shiftKey && document.activeElement === first) {
@@ -106,6 +114,7 @@ export function Popover({ anchor, onClose, children, class: className, label, al
     return () => {
       document.removeEventListener('keydown', onKey, true);
       openStack.splice(openStack.indexOf(panel), 1);
+      closed();
       // Hand the keyboard back to the calculation (not the phone keyboard).
       setTimeout(() => {
         if (openStack.length > 0 || store.settingsOpen) return;
@@ -122,7 +131,7 @@ export function Popover({ anchor, onClose, children, class: className, label, al
       <div class="popover-backdrop" onClick={() => close.current()} onContextMenu={(e) => (e.preventDefault(), close.current())} />
       <div
         ref={ref}
-        class={`popover ${className ?? ''}`}
+        class={`popover ${className ?? ''}${typing ? ' typing' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={label}
@@ -182,6 +191,25 @@ export function Menu({ anchor, items, onClose }: { anchor: Anchor; items: MenuIt
  * Right-click on a mouse, or press and hold on a touch screen, opens a menu (null: no menu).
  * `handlers` go on the element; `consumed()` tells the click that follows a long press to do nothing.
  */
+/**
+ * A finger lifting after press-and-hold can still send a click (iPhones do), and by then the menu is
+ * under it: that click would close the menu or press one of its items. It's dropped, wherever it lands.
+ */
+let dropNextClick = false;
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (!dropNextClick) return;
+      dropNextClick = false;
+      e.stopPropagation();
+      e.preventDefault();
+    },
+    true,
+  );
+  document.addEventListener('pointerdown', () => (dropNextClick = false), true);
+}
+
 export function useLongPress(open: ((anchor: Anchor) => void) | null) {
   const state = useRef({ timer: 0, fired: false, open });
   state.current.open = open;
@@ -201,6 +229,7 @@ export function useLongPress(open: ((anchor: Anchor) => void) | null) {
           cancel();
           state.current.timer = window.setTimeout(() => {
             state.current.fired = true;
+            dropNextClick = true;
             state.current.open?.(point);
           }, 500);
         },

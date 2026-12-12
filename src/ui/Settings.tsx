@@ -1,13 +1,13 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ThemePreference } from '../core/appState';
 import { DisplayFormat, Formats } from '../core/formats';
 import { HyphenAfterFeet } from '../core/parser';
 import { allPassed, runSelfCheck, type SelfCheckReport } from '../core/selfCheck';
 import { downloadFile } from './Calculator';
-import { BackIcon } from './icons';
+import { BackIcon, DownIcon, GripIcon, UpIcon } from './icons';
 import { pwa } from './pwa';
-import { errorLog, useStore } from './store';
+import { errorLog, store, today, useStore } from './store';
 
 declare const __APP_VERSION__: string;
 
@@ -76,22 +76,50 @@ function PlacesSelect({ format, label }: { format: DisplayFormat; label: string 
   );
 }
 
-function UnitsShown() {
+/** One dimension's units: tick the ones to show, and drag (or use the arrows) to put them in order. */
+function UnitList({ power, title }: { power: number; title: string }) {
   const s = useStore();
-  const groups: [number, string][] = [
-    [1, 'Lengths'],
-    [2, 'Areas'],
-    [3, 'Volumes'],
-  ];
+  const listRef = useRef<HTMLOListElement>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const formats = s.settings.orderedFormats(power);
+  const primaryId = s.settings.primaryFor(power).id;
+
+  // The row follows the pointer: whenever it's over another row, the unit moves there.
+  const startDrag = (e: PointerEvent, format: DisplayFormat): void => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    setDragging(format.id);
+    const move = (ev: PointerEvent): void => {
+      const rows = [...(listRef.current?.children ?? [])];
+      const order = store.settings.orderedFormats(power);
+      const from = order.indexOf(format);
+      let to = rows.findIndex((row) => ev.clientY < row.getBoundingClientRect().bottom);
+      if (to < 0) to = rows.length - 1;
+      if (to !== from && order[to]) store.moveUnit(format, order[to], to > from);
+    };
+    const end = (): void => {
+      setDragging(null);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  };
+
   return (
-    <div class="units-shown">
-      {groups.map(([power, title]) => (
-        <fieldset key={power}>
-          <legend>{title}</legend>
-          {Formats.forPower(power).map((f) => {
-            const primary = s.settings.primaryFor(power).id === f.id;
-            return (
-              <label key={f.id} class="check" title={primary ? 'Your main format always shows' : undefined}>
+    <fieldset>
+      <legend>{title}</legend>
+      <ol class={`unit-list ${dragging ? 'sorting' : ''}`} ref={listRef}>
+        {formats.map((f, i) => {
+          const primary = primaryId === f.id;
+          return (
+            <li key={f.id} class={`unit-row ${dragging === f.id ? 'dragging' : ''}`}>
+              <span class="unit-grip" title="Drag to rearrange" onPointerDown={(e) => startDrag(e, f)}>
+                <GripIcon />
+              </span>
+              <label class="check" title={primary ? 'Your main format always shows' : undefined}>
                 <input
                   type="checkbox"
                   disabled={primary}
@@ -103,11 +131,47 @@ function UnitsShown() {
                 />
                 {f.label}
               </label>
-            );
-          })}
-        </fieldset>
-      ))}
-    </div>
+              <button class="icon-btn unit-move" aria-label={`Move ${f.label} up`} title="Move up" disabled={i === 0} onClick={() => s.moveUnit(f, formats[i - 1])}>
+                <UpIcon />
+              </button>
+              <button
+                class="icon-btn unit-move"
+                aria-label={`Move ${f.label} down`}
+                title="Move down"
+                disabled={i === formats.length - 1}
+                onClick={() => s.moveUnit(f, formats[i + 1], true)}
+              >
+                <DownIcon />
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </fieldset>
+  );
+}
+
+function UnitsShown() {
+  const s = useStore();
+  return (
+    <>
+      <div class="units-shown">
+        <UnitList power={1} title="Lengths" />
+        <UnitList power={2} title="Areas" />
+        <UnitList power={3} title="Volumes" />
+      </div>
+      {s.settings.formatOrder.length > 0 && (
+        <button
+          class="link units-reset"
+          onClick={() => {
+            s.settings.resetFormatOrder();
+            s.settingsChanged();
+          }}
+        >
+          Back to the usual order
+        </button>
+      )}
+    </>
   );
 }
 
@@ -219,19 +283,19 @@ function DataSection() {
       errorLog() || '(none)',
     ];
     if (includeData) lines.push('', 'Data:', s.exportState());
-    downloadFile(`Cubit problem report ${new Date().toISOString().slice(0, 10)}.txt`, lines.join('\n'), 'text/plain;charset=utf-8');
+    downloadFile(`Cubit problem report ${today()}.txt`, lines.join('\n'), 'text/plain;charset=utf-8');
   };
 
   return (
     <>
       <Row title="Back up your data" hint="Your tape, saved values and settings stay in this browser. Download a copy to keep or move them.">
-        <button class="btn" onClick={() => downloadFile(`Cubit data ${new Date().toISOString().slice(0, 10)}.json`, s.exportState(), 'application/json')}>
+        <button class="btn" onClick={() => downloadFile(`Cubit data ${today()}.json`, s.exportState(), 'application/json')}>
           Download
         </button>
       </Row>
       <Row
         title="Import data"
-        hint="A Cubit backup, or state.json from the desktop app (%AppData%\Cubit). Replaces what's here."
+        hint="A Cubit backup, or the desktop app's state.json. Replaces what's here."
         note={
           message && (
             <div class={`banner ${message.ok ? 'ok' : 'bad'}`} role="status">
@@ -298,7 +362,7 @@ export function SettingsPage() {
               <option value="Dark">Dark</option>
             </select>
           </Row>
-          <Row title="Answer unit" hint="Auto: 1m + 1 shows 2 m">
+          <Row title="Answer unit" hint={'Auto: the answer takes the first unit typed, so 1m + 6" shows metres'}>
             <select
               aria-label="Answer unit"
               value={st.answerFollowsInput ? 'auto' : 'fixed'}
@@ -367,7 +431,7 @@ export function SettingsPage() {
           <div class="set-row column">
             <div class="set-text">
               <div class="set-title">Units shown</div>
-              <div class="set-hint">Choose which units appear under the result. Your main formats always show.</div>
+              <div class="set-hint">Tick the units to show under the result and drag them into your order. Your main formats always show.</div>
             </div>
             <UnitsShown />
           </div>
@@ -385,7 +449,7 @@ export function SettingsPage() {
               }}
             />
           </Row>
-          <Row title="Device keyboard" hint="On touch screens, type with your phone's keyboard instead of only the keypad">
+          <Row title="Device keyboard" hint="On touch screens, tap the calculation to type with your phone's keyboard. The keypad keeps working.">
             <Switch
               label="Device keyboard"
               checked={st.deviceKeyboard}

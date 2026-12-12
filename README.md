@@ -16,14 +16,15 @@ Once loaded it works offline.
 
 - **Construction notation:** `5'6 1/2"`, `5'-6 1/2"`, `6-1/2"`, `5 ft 6.5 in`, `1.2m + 300mm`. Curly quotes (`5’6”`) work too.
 - **Operators in colour:** + − × ÷ are tinted as you type, so you can see whether `4'-2"` was read as one length or as a subtraction. Mistakes get a red wavy underline; Enter shows the reason.
-- **Every unit at once:** feet-inches, inches, decimal feet and inches, yards, m, cm, mm (areas and volumes too). Click a unit to show answers in it; its copy button copies it (Shift+click includes the unit).
+- **Fractions as on a tape measure:** `5/8` is drawn one number over the other, in the answer and while you type it. Type the fraction after the inch mark and it joins the inches: `2 " 5 / 8` becomes `2 5/8"`. Inches after feet get their mark for you: `5'3 +` becomes `5'3" +`.
+- **Every unit at once:** feet-inches, inches, decimal feet and inches, yards, m, cm, mm (areas and volumes too). Click a unit to show answers in it; its copy button copies it (Shift+click includes the unit). Drag the units into the order you want, or set it in **Settings → Units shown**.
 - **Answers in your unit:** with **Auto** on, the answer shows in the first unit you type (`1m + 1` → 2 m).
 - **Numbers without a unit** take the unit of the sum: `1m + 1` shows a faint m that's written in when you type the next operator. Mixed units are never guessed.
 - **Area, volume, waste, conversions:** `12' x 14'`, `16 yd3 + 10%`, `… to mm`, `sqrt(9'^2 + 12'^2)`.
 - **Copy that pastes cleanly** into Excel and CAD, with copy options for format and rounding (nearest, up, down, any step).
-- **Tape** with notes, CSV export and undo (it records `ans` and `mem` as the values they held, and what each saved value held); **Save** (Ctrl+S) keeps the result as `@A`, `@B`… (rename it from the toast or its chip, delete it with the chip's ×; type `@` to pick one; the values a calculation used show under it); memory (`M+` under Save's arrow, `mem`); `ans` is the last answer.
-- **Phones:** a keypad laid out like a construction calculator (units left, operators right, a fraction strip: `6` then `½` gives `6 1/2`), and no pop-up keyboard (turn on **Settings → Device keyboard** to type with yours). Press and hold for the right-click menus.
-- **Compact layout** (Ctrl+M): the calculation, the result and every unit as a row of chips.
+- **Tape** with notes, CSV export and undo (it records `ans` and `mem` as the values they held, and what each saved value held); **Save** (Ctrl+S) keeps the result as `@A`, `@B`… (rename it from the toast or its chip, delete it with the chip's × or its menu; type `@` to pick one; the values a calculation used show under it); memory (`M+` under Save's arrow, `mem`); `ans` is the last answer.
+- **Phones:** a keypad laid out like a construction calculator (units left, operators right, a fraction strip: `6` then `1/2` gives `6 1/2`), and no pop-up keyboard (turn on **Settings → Device keyboard** to type with yours). Press and hold for the right-click menus: a unit key for its area and volume (`ft²`, `ft³`), `√` for π, `=` for memory; hold ⌫ to keep deleting. `C` offers Undo. The Back button closes whatever is open. On its side, the phone shows the calculation on the left and the keypad on the right.
+- **Compact layout** (Ctrl+M, not on phones): the calculation, the result and every unit as a row of chips.
 
 Data stays in your browser. **Settings → Your data** downloads a backup and imports one, including `state.json` from the desktop app (`%AppData%\Cubit`).
 

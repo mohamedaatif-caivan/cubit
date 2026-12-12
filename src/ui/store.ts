@@ -6,10 +6,13 @@ import { CopyRounding } from '../core/copyPreset';
 import type { Quantity } from '../core/quantity';
 import { CalculatorSession, type UnitHints } from '../core/session';
 import { StateFormatError, StateStore } from '../core/stateStore';
+import { closeInches, inchesWaiting, isFractionPending } from './typingAids';
 
 const StateKey = 'cubit.state';
 const ErrorLogKey = 'cubit.errors';
 const ErrorDelayMs = 500;
+/** An inch fraction part-way typed (2 5" on its way to 2 5/8"), or inches still without their mark (5'3), get longer before they're underlined. */
+const FractionErrorDelayMs = 2500;
 const ToastMs = 1600;
 const ActionToastMs = 5000;
 const UndoMs = 6000;
@@ -59,6 +62,8 @@ export interface Notice {
   readonly id: number;
   /** An optional button next to the text, e.g. Rename after a quick save. */
   readonly action?: { readonly label: string; readonly run: () => void };
+  /** The offer only makes sense until something else is typed ("Cleared · Undo"). */
+  readonly untilTyping?: boolean;
 }
 
 /**
@@ -83,7 +88,15 @@ export class Store {
   /** The side panel's tab, kept while the narrow-window drawer closes and opens. */
   sideTab: 'tape' | 'saved' = 'tape';
 
+  /** What a screen reader is told after Enter: the calculation and its result, or why it failed. */
+  spoken = '';
+  /** Nothing has been typed since the Undo offer appeared, so Ctrl+Z means that deletion. */
+  undoFresh = false;
+
   private listeners = new Set<() => void>();
+  /** Something changed since the last save. A window that changed nothing never writes over another's data. */
+  private dirty = false;
+  private saveFailed = false;
   private saveTimer: number | undefined;
   private errorTimer: number | undefined;
   private toastTimer: number | undefined;
@@ -115,13 +128,45 @@ export class Store {
   // ---------------- Persistence ----------------
 
   requestSave(): void {
+    this.dirty = true;
     window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => this.saveNow(), 400);
   }
 
   saveNow(): void {
     window.clearTimeout(this.saveTimer);
-    if (!writeStorage(StateKey, StateStore.toJson(this.state))) this.toast("Couldn't save your data. It will retry on the next change.");
+    if (!this.dirty) return;
+    if (writeStorage(StateKey, StateStore.toJson(this.state))) {
+      this.dirty = false;
+      this.saveFailed = false;
+      return;
+    }
+    // Said once, and never over a notice that has a button (Rename, Undo) waiting to be pressed.
+    if (!this.saveFailed && !this.toastNotice?.action) this.toast("Couldn't save your data. It will retry on the next change.");
+    this.saveFailed = true;
+  }
+
+  /**
+   * Another window of Cubit saved: show its tape, saved values and settings here too, so the two never
+   * write over each other. What's being typed here stays.
+   */
+  adopt(text: string): void {
+    let loaded: AppState;
+    try {
+      loaded = StateStore.fromJson(text).state;
+    } catch {
+      return; // not something this version can read: keep what we have
+    }
+    const typed = this.session.input;
+    window.clearTimeout(this.saveTimer);
+    this.dirty = false;
+    this.state = loaded;
+    this.session = new CalculatorSession(loaded);
+    this.session.setInput(typed);
+    this.historyIndex = -1;
+    this.renaming = null;
+    this.updateError();
+    this.changed();
   }
 
   /** Replaces everything with an imported data file (a backup or the desktop app's state.json). */
@@ -140,6 +185,8 @@ export class Store {
       this.state = state;
       this.session = new CalculatorSession(state);
       this.historyIndex = -1;
+      this.renaming = null;
+      this.dirty = true;
       this.saveNow();
       this.changed();
       return { ok: true, message: warning };
@@ -158,6 +205,8 @@ export class Store {
   setInput(text: string): void {
     if (text === this.session.input) return;
     this.session.setInput(text);
+    this.undoFresh = false;
+    if (this.toastNotice?.untilTyping && text.length > 0) this.dismissToast(false);
     this.errorRevealed = false;
     this.updateError();
     this.changed();
@@ -170,7 +219,7 @@ export class Store {
       this.errorTimer = window.setTimeout(() => {
         this.errorShown = true;
         this.changed();
-      }, ErrorDelayMs);
+      }, isFractionPending(this.session.input) || inchesWaiting(this.session.input) ? FractionErrorDelayMs : ErrorDelayMs);
   }
 
   get errorRange() {
@@ -192,14 +241,21 @@ export class Store {
   /** Adds the current result to the tape. False (and the error is revealed) when it can't be calculated. */
   commit(): boolean {
     if (!this.session.isTyping) return false;
+    // 5'3 then Enter: inches after feet get their mark, as when an operator follows them.
+    const closed = closeInches(this.session.input);
+    if (closed !== null) this.session.setInput(closed);
+    const typed = this.session.input;
     const entry = this.session.commit();
     if (entry === null) {
       window.clearTimeout(this.errorTimer);
       this.errorShown = true;
       this.errorRevealed = true;
+      this.spoken = this.session.error ?? '';
       this.changed();
       return false;
     }
+    const shown = this.session.display;
+    this.spoken = shown ? `${typed} = ${shown.isApprox ? 'about ' : ''}${shown.text}` : '';
     this.historyIndex = -1;
     this.draft = '';
     this.errorRevealed = false;
@@ -235,9 +291,9 @@ export class Store {
   // ---------------- Notices ----------------
 
   /** A short message. It shows next to an Undo offer rather than replacing it. */
-  toast(text: string, action?: Notice['action']): void {
+  toast(text: string, action?: Notice['action'], untilTyping = false): void {
     window.clearTimeout(this.toastTimer);
-    this.toastNotice = { kind: 'toast', text: text.length > 60 ? text.slice(0, 57) + '…' : text, id: ++this.noticeId, action };
+    this.toastNotice = { kind: 'toast', text: text.length > 60 ? text.slice(0, 57) + '…' : text, id: ++this.noticeId, action, untilTyping };
     this.toastTimer = window.setTimeout(() => {
       this.toastNotice = null;
       this.changed();
@@ -245,10 +301,19 @@ export class Store {
     this.changed();
   }
 
+  /** Takes the short message away now: its button was pressed, or it no longer applies. */
+  dismissToast(notify = true): void {
+    if (this.toastNotice === null) return;
+    window.clearTimeout(this.toastTimer);
+    this.toastNotice = null;
+    if (notify) this.changed();
+  }
+
   /** A deletion happened: offer Undo for a few seconds (the button, or Ctrl+Z). */
   private undoable(description: string): void {
     window.clearTimeout(this.undoTimer);
     this.undoNotice = { kind: 'undo', text: description, id: ++this.noticeId };
+    this.undoFresh = true;
     this.undoTimer = window.setTimeout(() => {
       this.undoNotice = null;
       this.changed();
@@ -321,7 +386,15 @@ export class Store {
     const before = this.settings.primaryFor(format.power).id;
     this.session.pickUnit(format);
     this.settingsChanged();
-    if (wasAuto || before !== format.id) this.toast(`Answers in ${format.label.toLowerCase()} · Ctrl+U for Auto`);
+    // Auto is one press away, since picking a unit turned it off.
+    if (wasAuto || before !== format.id)
+      this.toast(`Answers in ${format.label.toLowerCase()}`, wasAuto ? { label: 'Auto', run: () => this.setAnswerFollowsInput(true) } : undefined);
+  }
+
+  /** Rearranges the unit tiles: `format` goes just before `target`, or just after it. */
+  moveUnit(format: DisplayFormat, target: DisplayFormat, after = false): void {
+    this.settings.placeFormat(format, target, after);
+    this.settingsChanged();
   }
 
   setAnswerFollowsInput(follow: boolean): void {
@@ -398,6 +471,12 @@ export class Store {
 
   // ---------------- Saved values ----------------
 
+  /** Why the result can't be saved right now (nothing yet, or the calculation has an error), or null. */
+  get saveProblem(): string | null {
+    if (this.session.isStale) return this.session.error ?? 'Fix the calculation first';
+    return this.session.shown === null ? 'Nothing to save yet' : null;
+  }
+
   /** Null on success, otherwise the reason it couldn't be saved. */
   save(name: string, value: Quantity | null = null, source: string | null = null, formatId: string | null = null): string | null {
     const problem = this.session.save(name, value, source, formatId);
@@ -426,6 +505,12 @@ export class Store {
   renameSaved(from: string, to: string): string | null {
     const problem = this.session.renameSaved(from, to);
     if (problem) return problem;
+    // A calculation being typed keeps pointing at the value under its new name.
+    const old = from.trim().replace(/^@+/, '');
+    const renamed = to.trim().replace(/^@+/, '');
+    const typed = this.session.input;
+    const rewritten = typed.replace(new RegExp(`@${old}(?![A-Za-z0-9_])`, 'gi'), '@' + renamed);
+    if (rewritten !== typed) this.session.setInput(rewritten);
     this.updateError();
     this.requestSave();
     this.changed();
@@ -437,6 +522,7 @@ export class Store {
 
   requestRename(name: string | null): void {
     if (name !== null) {
+      if (this.settingsOpen || !this.state.savedValues.some((v) => v.name === name)) return;
       window.clearTimeout(this.toastTimer);
       this.toastNotice = null;
     }
@@ -446,6 +532,7 @@ export class Store {
 
   clearSaved(): void {
     if (!this.session.clearSaved()) return;
+    this.renaming = null;
     this.updateError();
     this.requestSave();
     this.undoable(this.session.lastUndo!.description);
@@ -453,6 +540,7 @@ export class Store {
 
   deleteSaved(name: string): void {
     if (!this.session.deleteSaved(name)) return;
+    if (this.renaming === name) this.renaming = null;
     this.updateError();
     this.requestSave();
     this.undoable(this.session.lastUndo!.description);
@@ -481,6 +569,13 @@ export class Store {
   get memoryText(): string {
     return this.state.memory ? this.session.formatPrimary(this.state.memory) : '';
   }
+}
+
+/** Today's date as the user's clock has it, for file names (2026-12-12). */
+export function today(): string {
+  const d = new Date();
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
 /** A short unit name for labels: ft-in, in, mm, ft². */

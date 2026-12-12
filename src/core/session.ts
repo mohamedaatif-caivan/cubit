@@ -1,3 +1,4 @@
+import { newId } from './ids';
 import { Rational, RoundingMode } from './rational';
 import { CalcEngine, CalcResult, EmptyResult, HighlightSpan } from './calcEngine';
 import { CopyPreset, CopyPresets } from './copyPreset';
@@ -211,7 +212,8 @@ export class CalculatorSession {
     const tiles =
       q.power === 0
         ? []
-        : Formats.forPower(q.power)
+        : this.settings
+            .orderedFormats(q.power)
             .filter((f) => f.id === primary.id || visible.includes(f))
             .map((f): TileModel => {
               const v = Formatter.format(q, f, this.settings.precisionFor(f), RoundingMode.Nearest, true);
@@ -237,7 +239,7 @@ export class CalculatorSession {
     const format = this._result.requestedFormat ?? this.formatFor(value, this._result.calculated);
     const { input, uses } = this.resolveReferences(this._result.calculated.trim());
     const entry: TapeEntry = {
-      id: crypto.randomUUID(),
+      id: newId(),
       input,
       value,
       at: new Date().toISOString(),
@@ -516,6 +518,8 @@ export class CalculatorSession {
 
   tapeAsCsv(): string {
     const csv = (s: string): string => (/[,"\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s);
+    // Typed text that Excel would run as a formula (-5 + 3, @A - 2m, a note starting with =) gets a space in front.
+    const typed = (s: string): string => csv(/^[=+\-@\t\r]/.test(s) ? ' ' + s : s);
     let out = 'Time,Input,Result,Value,Unit,Note,Exact value (SI),Dimension\r\n';
     for (const e of this.state.tape) {
       const primary = this.formatOrPrimary(e.value, e.formatId);
@@ -527,11 +531,11 @@ export class CalculatorSession {
       out +=
         [
           csv(localTime(e.at)),
-          csv(this.inputWithUses(e)),
+          typed(this.inputWithUses(e)),
           csv(resultText),
           value,
           csv(numeric.unit?.symbol ?? ''),
-          csv(e.note ?? ''),
+          typed(e.note ?? ''),
           csv(`${e.value.si} ${unit}`.trim()),
           Quantity.describe(e.value.power),
         ].join(',') + '\r\n';

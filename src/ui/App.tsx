@@ -1,13 +1,16 @@
 import { Component, type ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { Display, Keypad, SavedChips, SidePanel, Tiles, downloadFile, openCopyOptions } from './Calculator';
-import { activeInput, isTouch } from './ExpressionInput';
+import { activeInput, isPhone, isTouch, oneLine } from './ExpressionInput';
+import { outsideText } from './fractionText';
+import { dropStaleLayer, layerOpened } from './overlays';
 import { Help } from './Help';
 import { CloseIcon, CompactIcon, ExpandIcon, ExportIcon, HelpIcon, SettingsIcon, TapeIcon } from './icons';
 import { Anchor, anchorOf } from './Popover';
 import { pwa } from './pwa';
 import { SettingsPage } from './Settings';
 import { errorLog, logError, store, useStore } from './store';
+import { trackKeyboard } from './viewport';
 
 declare const __APP_VERSION__: string;
 
@@ -27,11 +30,14 @@ function handleKeys(e: KeyboardEvent): void {
   const inOtherField = !inCalc && isField(target);
   const inPopover = !!target?.closest?.('.popover-layer');
 
-  // Ctrl+1…9 can be taken by the browser for switching tabs, so Alt+1…9 does the same.
-  const digit = /^(Digit|Numpad)[1-9]$/.test(e.code) && !e.shiftKey && (ctrl !== e.altKey) ? Number(e.code.slice(-1)) : 0;
-  if (digit && !inOtherField) {
+  // Ctrl+1…9 can be taken by the browser for switching tabs, so Alt+1…9 does the same. (Alt with the
+  // number pad is how Windows types symbols such as ² and ×, so there only Ctrl counts.)
+  const digitKey = /^Digit[1-9]$/.test(e.code) || (/^Numpad[1-9]$/.test(e.code) && !e.altKey);
+  const digit = digitKey && !e.shiftKey && ctrl !== e.altKey ? Number(e.code.slice(-1)) : 0;
+  if (digit && !inOtherField && !inPopover && !store.settingsOpen) {
     const name = store.session.savedName(digit - 1);
-    if (name) activeInput()?.insert('@' + name);
+    if (!name) return; // nothing in that slot: the key is the browser's
+    activeInput()?.insert('@' + name);
     e.preventDefault();
     return;
   }
@@ -42,20 +48,34 @@ function handleKeys(e: KeyboardEvent): void {
       if (key === 's') e.preventDefault(); // never the browser's "Save page"
       return; // a note or a name being typed: leave its keys alone
     }
+    if (store.settingsOpen) {
+      // The calculator is out of sight: nothing is saved, switched or copied behind Settings.
+      if (key === ',') store.openSettings(false);
+      else if (key !== 's') return;
+      e.preventDefault();
+      return;
+    }
     if (key === 'z' && !e.shiftKey && store.undoNotice) {
       store.undo(); // brings back the deleted tape entry or saved value
     } else if (key === 'c' && e.shiftKey) {
-      openCopyOptions();
+      if (store.session.canCopy) openCopyOptions();
     } else if (key === 'c') {
       // Selected text copies normally; otherwise Ctrl+C copies the result.
       if (activeInput()?.hasSelection() || (document.getSelection()?.toString().length ?? 0) > 0) return;
       store.copyCurrent();
-    } else if (key === 's') store.saveToSlot();
+    } else if (e.shiftKey) return; // Ctrl+Shift+S and the like belong to the browser
+    else if (key === 's') store.saveToSlot();
     else if (key === 'm') store.toggleLayout();
     else if (key === 'u') store.toggleAuto();
     else if (key === 'l') activeInput()?.selectAll();
-    else if (key === ',') store.openSettings(!store.settingsOpen);
+    else if (key === ',') store.openSettings(true);
     else return;
+    e.preventDefault();
+    return;
+  }
+  // Alt+F and Alt+I type the foot and inch marks wherever the keyboard is, as in the calculation box.
+  if (e.altKey && !ctrl && !inCalc && !inOtherField && !inPopover && !store.settingsOpen && (e.code === 'KeyF' || e.code === 'KeyI')) {
+    activeInput()?.insert(e.code === 'KeyF' ? "'" : '"');
     e.preventDefault();
     return;
   }
@@ -70,6 +90,8 @@ function handleKeys(e: KeyboardEvent): void {
     store.setSideOpen(false);
     e.preventDefault();
   } else if (!inCalc && !inOtherField && !store.settingsOpen && (target === document.body || target?.closest?.('.keypad, .tiles'))) {
+    // A unit tile reached with Tab is pressed with Enter or Space, like any button.
+    if (target?.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
     // Nothing focused: keys go to the calculation, as if it had focus.
     const input = activeInput();
     if (!input) return;
@@ -96,7 +118,9 @@ function refocusAfterClick(e: MouseEvent): void {
   if (e.detail === 0 || store.settingsOpen) return;
   const target = e.target as HTMLElement | null;
   if (!target?.closest || target.closest('.popover-layer, .settings-page, .save-box')) return;
-  if (!target.closest('button, [role="tab"]')) return;
+  // A click on the result, a gap or the page itself also hands the keyboard back, unless it was selecting text.
+  if (target.closest('input, select, textarea, a')) return;
+  if (!target.closest('button, [role="tab"]') && (document.getSelection()?.toString().length ?? 0) > 0) return;
   if (isTouch() && store.settings.deviceKeyboard) return; // don't pop up the phone keyboard
   setTimeout(() => {
     if (document.querySelector('.popover-layer')) return; // the click opened a menu or form: it has the keyboard
@@ -104,6 +128,18 @@ function refocusAfterClick(e: MouseEvent): void {
     if (!active || active === document.body || active.tagName === 'BUTTON') activeInput()?.focus();
   }, 0);
 }
+
+/** Ctrl+V with the keyboard on the page rather than in a box (after clicking the result, say) still pastes into the calculation. */
+function pasteAnywhere(e: ClipboardEvent): void {
+  const target = e.target as HTMLElement | null;
+  if (e.defaultPrevented || store.settingsOpen || isField(target) || target?.closest?.('.popover-layer')) return;
+  const text = e.clipboardData?.getData('text/plain');
+  const input = activeInput();
+  if (!text || !input) return;
+  e.preventDefault();
+  input.insert(oneLine(outsideText(text)));
+}
+
 
 // ---------------- Theme ----------------
 
@@ -165,9 +201,11 @@ function Header({ compact, narrow, onHelp }: { compact: boolean; narrow: boolean
             <TapeIcon />
           </HeaderButton>
         )}
-        <HeaderButton label={compact ? 'Full layout (Ctrl+M)' : 'Compact layout (Ctrl+M)'} onClick={() => s.toggleLayout()}>
-          {compact ? <ExpandIcon /> : <CompactIcon />}
-        </HeaderButton>
+        {!isPhone() && (
+          <HeaderButton label={compact ? 'Full layout (Ctrl+M)' : 'Compact layout (Ctrl+M)'} onClick={() => s.toggleLayout()}>
+            {compact ? <ExpandIcon /> : <CompactIcon />}
+          </HeaderButton>
+        )}
         <HeaderButton label="Settings (Ctrl+,)" onClick={() => s.openSettings(true)}>
           <SettingsIcon />
         </HeaderButton>
@@ -178,24 +216,28 @@ function Header({ compact, narrow, onHelp }: { compact: boolean; narrow: boolean
 
 // ---------------- Layouts ----------------
 
-function useWidth(): number {
-  const [width, setWidth] = useState(window.innerWidth);
+/** Follows a media query, re-rendering only when its answer changes (not on every pixel of a resize). */
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
   useEffect(() => {
-    const onResize = (): void => setWidth(window.innerWidth);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  return width;
+    const media = matchMedia(query);
+    const onChange = (): void => setMatches(media.matches);
+    onChange();
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
 }
 
 function FullView({ onHelp }: { onHelp: (anchor: Anchor) => void }) {
   const s = useStore();
-  const width = useWidth();
-  // The desktop app docks the tape from 820 px.
-  const docked = width >= 820;
+  // The desktop app docks the tape from 820 px. A phone on its side has the width but not the height for it.
+  const docked = useMedia('(min-width: 820px) and (min-height: 501px), (min-width: 820px) and (pointer: fine)');
   useEffect(() => {
     if (docked && s.sideOpen) s.setSideOpen(false);
   }, [docked]);
+  // The phone's Back button closes the drawer.
+  useEffect(() => (s.sideOpen ? layerOpened(() => store.setSideOpen(false)) : undefined), [s.sideOpen]);
   return (
     <div class="app full">
       <Header compact={false} narrow={!docked} onHelp={onHelp} />
@@ -215,7 +257,7 @@ function FullView({ onHelp }: { onHelp: (anchor: Anchor) => void }) {
       {!docked && s.sideOpen && (
         <div class="drawer-layer">
           <div class="drawer-backdrop" onClick={() => s.setSideOpen(false)} />
-          <aside class="drawer" aria-label="Tape and saved values">
+          <aside class="drawer" role="dialog" aria-label="Tape and saved values">
             <button class="icon-btn drawer-close" aria-label="Close tape and saved values" onClick={() => s.setSideOpen(false)}>
               <CloseIcon />
             </button>
@@ -261,6 +303,8 @@ function Notices() {
   const s = useStore();
   const [warning, setWarning] = useState(s.startupWarning);
   const [iosHint, setIosHint] = useState(needsIosHint);
+  /** "Later" on the update offer: it comes back the next time the app is opened. */
+  const [updateLater, setUpdateLater] = useState(false);
   const [, bump] = useState(0);
   useEffect(() => pwa.subscribe(() => bump((n) => n + 1)), []);
   return (
@@ -275,15 +319,26 @@ function Notices() {
           </button>
         </div>
       )}
-      {pwa.updateReady && (
+      {pwa.updateReady && !updateLater && (
         <div class="banner info top" role="status">
           <span>Update ready. Restart to use the new version.</span>
-          <button class="btn accent" onClick={() => pwa.applyUpdate()}>
-            Restart now
-          </button>
+          <span class="banner-actions">
+            <button class="btn" onClick={() => setUpdateLater(true)}>
+              Later
+            </button>
+            <button
+              class="btn accent"
+              onClick={() => {
+                store.saveNow();
+                pwa.applyUpdate();
+              }}
+            >
+              Restart now
+            </button>
+          </span>
         </div>
       )}
-      {iosHint && !warning && !pwa.updateReady && (
+      {iosHint && !warning && !(pwa.updateReady && !updateLater) && (
         <div class="banner info top" role="status">
           <span>
             <strong>Install Cubit</strong> to keep your tape and work offline: in Safari, tap Share, then Add to Home Screen.
@@ -304,7 +359,11 @@ function Notices() {
           </button>
         </div>
       )}
-      <div class="notice-host" aria-live="polite">
+      {/*
+        In the header, over the logo, where nothing is pressed: a notice never covers a key or the calculation.
+        The tape drawer and Settings cover the header, so there it sits at the bottom, clear of their buttons.
+      */}
+      <div class={`notice-host ${s.settingsOpen ? 'low' : s.sideOpen ? 'over-drawer' : ''}`} aria-live="polite">
         {s.undoNotice && (
           <div class="notice" key={s.undoNotice.id}>
             <span>{s.undoNotice.text}</span>
@@ -324,12 +383,23 @@ function Notices() {
           <div class="notice" key={s.toastNotice.id}>
             <span>{s.toastNotice.text}</span>
             {s.toastNotice.action && (
-              <button class="link" onClick={s.toastNotice.action.run}>
+              <button
+                class="link"
+                onClick={() => {
+                  const run = s.toastNotice?.action?.run;
+                  s.dismissToast();
+                  run?.();
+                }}
+              >
                 {s.toastNotice.action.label}
               </button>
             )}
           </div>
         )}
+      </div>
+      {/* For screen readers: Enter says the calculation and its result, or why it couldn't be worked out. */}
+      <div class="sr-only" role="status">
+        {s.spoken}
       </div>
     </>
   );
@@ -383,22 +453,39 @@ export function App() {
   };
 
   useEffect(() => {
+    dropStaleLayer();
     document.addEventListener('keydown', handleKeys);
     document.addEventListener('click', refocusAfterClick);
+    document.addEventListener('paste', pasteAnywhere);
     const media = matchMedia('(prefers-color-scheme: dark)');
     media.addEventListener('change', applyTheme);
-    const onHide = (): void => store.saveNow();
-    window.addEventListener('pagehide', onHide);
+    // Leaving the screen saves at once. Coming back doesn't: a window that changed nothing has nothing to write.
+    const onHide = (): void => {
+      if (document.visibilityState === 'hidden') store.saveNow();
+    };
+    const onPageHide = (): void => store.saveNow();
+    window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onHide);
+    // Another window of Cubit saved: take up its tape, saved values and settings.
+    const onStorage = (e: StorageEvent): void => {
+      if (e.key === 'cubit.state' && e.newValue) store.adopt(e.newValue);
+    };
+    window.addEventListener('storage', onStorage);
+    const stopTracking = trackKeyboard();
     return () => {
+      stopTracking();
       document.removeEventListener('keydown', handleKeys);
       document.removeEventListener('click', refocusAfterClick);
+      document.removeEventListener('paste', pasteAnywhere);
       media.removeEventListener('change', applyTheme);
-      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('storage', onStorage);
     };
   }, []);
   useEffect(applyTheme);
+  // The phone's Back button closes Settings.
+  useEffect(() => (s.settingsOpen ? layerOpened(() => store.openSettings(false)) : undefined), [s.settingsOpen]);
 
   // Settings returning to the calculator hands the keyboard back to it.
   useEffect(() => {
@@ -409,7 +496,7 @@ export function App() {
     <ErrorBoundary>
       {s.settingsOpen ? (
         <SettingsPage />
-      ) : s.settings.layout === 'Compact' ? (
+      ) : s.settings.layout === 'Compact' && !isPhone() ? (
         <CompactView onHelp={setHelp} />
       ) : (
         <FullView onHelp={setHelp} />

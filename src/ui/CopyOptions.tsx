@@ -50,9 +50,10 @@ export function CopyOptions({ anchor, onClose }: { anchor: Anchor; onClose: () =
   const isCustom = precision === CustomChoice;
   const stepRef = useRef<HTMLInputElement>(null);
   // Choosing "Custom…" puts the cursor in the step box.
+  const stepShown = isCustom && rounding !== CopyRounding.AsShown;
   useEffect(() => {
-    if (isCustom) stepRef.current?.focus();
-  }, [isCustom, rounding]);
+    if (stepShown) stepRef.current?.focus();
+  }, [stepShown]);
   const preset: CopyPreset = isCustom
     ? CopyPresets.make(formatId, rounding, settings.precisionFor(effective), includeUnit, step.trim())
     : CopyPresets.make(formatId, rounding, precision, includeUnit);
@@ -119,7 +120,7 @@ export function CopyOptions({ anchor, onClose }: { anchor: Anchor; onClose: () =
       {isCustom && rounding !== CopyRounding.AsShown && (
         <label class="field">
           <span>Round to the nearest … {unitName}</span>
-          <input type="text" inputMode="decimal" value={step} placeholder="e.g. 0.25" ref={stepRef} onInput={(e) => setStep((e.currentTarget as HTMLInputElement).value)} />
+          <input type="text" inputMode="text" autoComplete="off" autoCapitalize="off" spellcheck={false} enterKeyHint="done" value={step} placeholder="e.g. 0.25" ref={stepRef} onInput={(e) => setStep((e.currentTarget as HTMLInputElement).value)} />
           <small class={step.length === 0 || stepValid ? 'hint' : 'hint bad'}>
             {step.length === 0 || stepValid ? 'Any step: 0.25, 5, 1/8, 1 1/2' : 'Use a number like 0.25 or 1/8'}
           </small>

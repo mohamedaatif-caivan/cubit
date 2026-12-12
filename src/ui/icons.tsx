@@ -108,6 +108,21 @@ export const CheckIcon = () => (
     <path d="M4 10.5l4 4 8-9" />
   </Icon>
 );
+export const GripIcon = () => (
+  <Icon size={16}>
+    <path d="M7.5 5h.01M12.5 5h.01M7.5 10h.01M12.5 10h.01M7.5 15h.01M12.5 15h.01" stroke-width="2.2" />
+  </Icon>
+);
+export const UpIcon = () => (
+  <Icon size={16}>
+    <path d="M10 15.5v-11M5.5 9L10 4.5 14.5 9" />
+  </Icon>
+);
+export const DownIcon = () => (
+  <Icon size={16}>
+    <path d="M10 4.5v11M5.5 11l4.5 4.5 4.5-4.5" />
+  </Icon>
+);
 export const SaveIcon = () => (
   <Icon>
     <path d="M6 3.5h8a1 1 0 0 1 1 1V17l-5-3.2L5 17V4.5a1 1 0 0 1 1-1z" />

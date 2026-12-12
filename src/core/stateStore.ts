@@ -1,6 +1,8 @@
+import { newId } from './ids';
 import { Rational } from './rational';
 import { AppState, LayoutMode, SavedValue, Settings, TapeEntry, TapeUse, ThemePreference } from './appState';
 import { CopyPreset, CopyRounding, DefaultCopyPreset } from './copyPreset';
+import { Formats } from './formats';
 import { HyphenAfterFeet } from './parser';
 import { Quantity, quantity } from './quantity';
 
@@ -56,6 +58,10 @@ function readSettings(v: unknown): Settings {
   s.answerFollowsInput = bool(v.answerFollowsInput, s.answerFollowsInput);
   s.assumeUnits = bool(v.assumeUnits, s.assumeUnits);
   if (Array.isArray(v.hiddenFormats)) s.hiddenFormats = v.hiddenFormats.filter((x): x is string => typeof x === 'string');
+  if (Array.isArray(v.formatOrder)) {
+    const known = v.formatOrder.filter((x): x is string => typeof x === 'string' && Formats.byId(x) !== undefined);
+    s.formatOrder = [...new Set(known)];
+  }
   s.showKeypad = bool(v.showKeypad, s.showKeypad);
   s.deviceKeyboard = bool(v.deviceKeyboard, s.deviceKeyboard);
   return s;
@@ -64,7 +70,7 @@ function readSettings(v: unknown): Settings {
 function readTapeEntry(v: unknown): TapeEntry {
   if (!isObject(v)) throw new StateFormatError('Invalid tape entry.');
   return {
-    id: str(v.id, crypto.randomUUID()),
+    id: typeof v.id === 'string' ? v.id : newId(),
     input: str(v.input, ''),
     value: readQuantity(v.value),
     at: str(v.at, new Date().toISOString()),
@@ -106,6 +112,7 @@ export const StateStore = {
           answerFollowsInput: s.answerFollowsInput,
           assumeUnits: s.assumeUnits,
           hiddenFormats: s.hiddenFormats,
+          formatOrder: s.formatOrder,
           showKeypad: s.showKeypad,
           deviceKeyboard: s.deviceKeyboard,
         },

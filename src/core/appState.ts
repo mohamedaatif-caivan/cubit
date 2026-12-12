@@ -62,6 +62,11 @@ export class Settings {
   assumeUnits = true;
   /** Format ids the user turned off in the result panel. The primary format always shows. */
   hiddenFormats: string[] = [];
+  /**
+   * Web only: format ids in the order the user arranged the units. Formats not listed follow in the
+   * catalogue's order, so an empty list is the usual order and a new format still appears.
+   */
+  formatOrder: string[] = [];
   showKeypad = true;
   /** On touch screens, type with the device keyboard instead of Cubit's keypad. */
   deviceKeyboard = false;
@@ -101,7 +106,35 @@ export class Settings {
   /** The formats to list for a result, in display order: everything not hidden, plus the primary. */
   visibleFormats(power: number): DisplayFormat[] {
     const primary = this.primaryFor(power);
-    return Formats.forPower(power).filter((f) => f.id === primary.id || !this.hiddenFormats.includes(f.id));
+    return this.orderedFormats(power).filter((f) => f.id === primary.id || !this.hiddenFormats.includes(f.id));
+  }
+
+  /** Every format of a dimension, in the user's order. */
+  orderedFormats(power: number): DisplayFormat[] {
+    const all = Formats.forPower(power);
+    const order = this.formatOrder;
+    if (order.length === 0) return all;
+    const rank = (f: DisplayFormat): number => {
+      const listed = order.indexOf(f.id);
+      return listed < 0 ? order.length + all.indexOf(f) : listed;
+    };
+    return [...all].sort((a, b) => rank(a) - rank(b));
+  }
+
+  /** Moves `format` to just before `target` in its dimension's order, or just after it. */
+  placeFormat(format: DisplayFormat, target: DisplayFormat, after = false): void {
+    if (format === target || format.power !== target.power) return;
+    const list = this.orderedFormats(format.power).filter((f) => f !== format);
+    list.splice(list.indexOf(target) + (after ? 1 : 0), 0, format);
+    const others = this.formatOrder.filter((id) => Formats.byId(id)?.power !== format.power);
+    // The catalogue's own order needs no entry, so "Reset" has nothing to offer once it's back.
+    const usual = Formats.forPower(format.power);
+    this.formatOrder = list.every((f, i) => f === usual[i]) ? others : [...others, ...list.map((f) => f.id)];
+  }
+
+  /** Back to the catalogue's order. */
+  resetFormatOrder(): void {
+    this.formatOrder = [];
   }
 
   setVisible(format: DisplayFormat, visible: boolean): void {
